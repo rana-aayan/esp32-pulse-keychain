@@ -1,6 +1,10 @@
 # esp32-pulse-keychain
 
-Paired, pocket-sized, rechargeable **BLE haptic & OLED keychains** built on the **ESP32-C3 Super Mini** inside a `35 × 39 × 21.6 mm` 3D-printed shell. As soon as a keychain is switched on, it auto-connects over **Bluetooth Low Energy (BLE)** to its companion mobile app, which bridges pings over cellular/Wi-Fi via a cloud backend so pressing Unit A vibrates and animates Unit B anywhere in the world.
+Pocket-sized, rechargeable **OLED & haptic keychains** built on the **ESP32-C3** across a unified 3-phase product evolution:
+
+1. **v1.0 Standalone Pocket Gadget:** Single ESP32-C3 Super Mini unit with animated OLED faces, PWM haptics, and a playable 30 FPS **Chrome Dino Runner** mini-game with persistent NVS high score (`Preferences.h`) so Unit A is fun right away.
+2. **v1.5 Paired Long-Distance Keychain:** Inside a `35 × 39 × 21.6 mm` 3D-printed shell, each keychain auto-connects over **Bluetooth Low Energy (BLE)** (`h2zero/NimBLE-Arduino`) to its **React Native / Expo** companion mobile app, which relays encrypted pings over cellular/Wi-Fi via **Supabase Realtime / Push** so pressing Unit A vibrates and animates Unit B anywhere in the world.
+3. **v2.0 Commercial-Ready Hardware:** Custom 4-layer KiCad PCB (`ESP32-C3-MINI-1`, `MCP73831` or `BQ24074` safe charger, `AP2112K-3.3` LDO, `USBLC6-2SC6` ESD, `5.1 kΩ` CC1/CC2 resistors, `GPIO0` battery voltage divider) inside a slim ~15 mm v2 enclosure.
 
 ---
 
@@ -58,11 +62,23 @@ Defined identically in [`firmware/include/ble_protocol.h`](firmware/include/ble_
 
 ---
 
+### One-Button UX
+
+| Mode | Short Press | Long Press (`1.5 s`) |
+| :--- | :--- | :--- |
+| **Companion Mode** | Send BLE ping (or cycle OLED expressions standalone) | Launch **Dino Runner Game Mode** |
+| **Dino Runner Game Mode** | Instant jump + `15 ms` haptic tap | Exit back to **Companion Mode** |
+
+*(In Game Mode, colliding with an obstacle triggers a double-buzz haptic pattern and persists the all-time high score to ESP32 NVS via `Preferences.h`.)*
+
+---
+
 ## Milestone Roadmap
 
 - **M1: Mechanical CAD & Enclosure Fabrication** — Parametric OpenSCAD shell (`tol = 0.22`), `>= 1.2 mm` LiPo isolation deck, and support-free 3D prints.
 - **M2: Hardware Prep, Power Safety & Wiring** — TP4056 `R3` swap (`3.9–4.7 kΩ`), bench charge verification, and peripheral wiring.
-- **M3: ESP32-C3 Peripheral & BLE Firmware** — SSD1306 animations, non-blocking PWM haptics, button gestures, and NimBLE auto-advertising GATT server.
+- **M3: ESP32-C3 Peripheral, Mini-Game & BLE Firmware** — SSD1306 animations, non-blocking PWM haptics, button gestures, standalone 30 FPS Dino Runner mini-game with NVS high score (`Preferences.h`), single-button mode switcher, and NimBLE auto-advertising GATT server.
 - **M4: Companion Mobile App & Cloud Relay** — React Native / Expo Dev Client (`react-native-ble-plx`), background auto-reconnect, Android foreground service, and Supabase Realtime / Push relay.
 - **M5: BLE Power Optimization & Telemetry** — BLE connection interval tuning, OLED auto-sleep, `GPIO3` deep-sleep wake, and measured power budget.
 - **M6: Final Assembly, Field Test & v1.0 Release** — Shell integration, cross-network 4G/5G field tests, assembly guide, and `v1.0.0` release.
+- **M7: v2 Commercial Hardware — Custom 4-Layer KiCad PCB** — Integrated `ESP32-C3-MINI-1` schematic (`MCP73831`/`BQ24074`, `AP2112K-3.3`, `USBLC6-2SC6`, `5.1 kΩ` CC, `GPIO0` divider), 4-layer layout with RF keep-out, DRC/Gerbers, and slim ~15 mm v2 enclosure.

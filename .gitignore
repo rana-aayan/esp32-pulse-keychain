@@ -25,6 +25,7 @@ mobile/ios/
 *-backups/
 *.lck
 fp-info-cache
+*.bak
 
 # OS & editor junk
 Thumbs.db

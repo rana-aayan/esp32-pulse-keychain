@@ -1,7 +1,10 @@
 # AGENTS.md — esp32-pulse-keychain
 
 ## 1. Project Overview
-`esp32-pulse-keychain` is a paired, pocket-sized, rechargeable haptic & OLED keychain built on the **ESP32-C3 Super Mini**. Each keychain auto-connects over **Bluetooth Low Energy (BLE)** (`h2zero/NimBLE-Arduino`) to a lightweight **React Native / Expo (custom dev build)** companion mobile app, which relays encrypted pings over cellular/Wi-Fi via **Supabase Realtime / Push** so pressing Unit A instantly vibrates and animates Unit B anywhere in the world.
+`esp32-pulse-keychain` is a pocket-sized, rechargeable haptic & OLED keychain built on the **ESP32-C3** across a unified 3-phase product evolution:
+* **v1.0 Standalone Pocket Gadget:** Single ESP32-C3 Super Mini unit with animated OLED faces, PWM haptics, and a playable 30 FPS Chrome Dino Runner mini-game with persistent NVS high score (`Preferences.h`) so Unit A is fun right away.
+* **v1.5 Paired Long-Distance Keychain:** Auto-connects over **Bluetooth Low Energy (BLE)** (`h2zero/NimBLE-Arduino`) to a lightweight **React Native / Expo (custom dev build)** companion mobile app, which relays encrypted pings over cellular/Wi-Fi via **Supabase Realtime / Push** so pressing Unit A instantly vibrates and animates Unit B anywhere in the world.
+* **v2.0 Commercial-Ready Hardware:** Custom 4-layer KiCad PCB (`ESP32-C3-MINI-1`, `MCP73831` or `BQ24074` safe charger, `AP2112K-3.3` LDO, `USBLC6-2SC6` ESD, `5.1 kΩ` CC1/CC2 resistors, `GPIO0` battery voltage divider) inside a slim ~15 mm v2 enclosure.
 
 ## 2. Single Source of Truth — Hardware & Pinout
 Never alter pin assignments or hardware assumptions without updating `hardware/wiring.md` and `firmware/include/config.h`.
@@ -48,7 +51,7 @@ esp32-pulse-keychain/
 ├── hardware/
 │   ├── bom.md                      # Part specs & TP4056 R3 charge-current math
 │   ├── wiring.md                   # Pinout, motor driver schematic, power path
-│   └── kicad/                      # Reserved for optional v2 custom PCB
+│   └── kicad/                      # v2.0 4-layer KiCad PCB project (ESP32-C3-MINI-1)
 ├── firmware/
 │   ├── platformio.ini              # NimBLE-Arduino + native USB CDC build flags
 │   ├── include/
@@ -57,6 +60,7 @@ esp32-pulse-keychain/
 │   └── src/
 │       ├── main.cpp                # State machine entry point only
 │       ├── display_ui.h / .cpp     # SSD1306 idle eyes, BLE icon, ping animations
+│       ├── game_dino.h / .cpp      # Non-blocking 30 FPS Dino Runner + NVS high score (Preferences.h)
 │       ├── haptics.h / .cpp        # Non-blocking PWM vibration patterns
 │       ├── ble_link.h / .cpp       # NimBLE GATT server & auto-advertising
 │       └── power_mgr.h / .cpp      # OLED dim/off, BLE conn params, light/deep sleep
@@ -76,6 +80,9 @@ esp32-pulse-keychain/
 * **Board & USB CDC:** Use `platform = espressif32`, `board = esp32-c3-devkitm-1`, `framework = arduino`, and always include `-D ARDUINO_USB_MODE=1 -D ARDUINO_USB_CDC_ON_BOOT=1` so `Serial` logs over the native USB-C port.
 * **BLE Stack & Dual Targets:** Use `h2zero/NimBLE-Arduino`. Maintain dual environments `[env:unit_a]` (`-D BLE_DEVICE_NAME=\"PulseKey-A\"`) and `[env:unit_b]` (`-D BLE_DEVICE_NAME=\"PulseKey-B\"`).
 * **Non-Blocking State Machines:** All OLED animations, LEDC PWM haptic patterns, button debouncing/gestures, and BLE state handling must use non-blocking `millis()` state machines—never block `loop()` with long `delay()` calls.
+* **Single-Button Mode State Machine:**
+  * **Companion Mode:** Short press sends a BLE ping (or cycles OLED expressions when standalone); long press (`1.5 s`) launches **Game Mode**.
+  * **Game Mode (Dino Runner):** Short press triggers an instant jump + `15 ms` haptic tap; collision triggers a double-buzz and saves the all-time high score to NVS via `Preferences.h`; long press returns to **Companion Mode**.
 * **Auto-Advertising:** Immediately restart NimBLE advertising in `onDisconnect` so the companion phone app can auto-reconnect without user intervention.
 
 ## 6. Mobile Companion App Rules (React Native / Expo)
@@ -84,7 +91,31 @@ esp32-pulse-keychain/
 * **Background Keep-Alive:** Run an **Android Foreground Service** with persistent notification so BLE auto-scan, auto-reconnect, and cloud relay subscriptions survive screen-off and app backgrounding.
 * **Secrets Hygiene:** Keep `.env` and `*.env` gitignored; document all required keys (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_PAIR_ROOM_ID`) in `mobile/.env.example`.
 
-## 7. CAD & Windows PowerShell / `gh` CLI Workflow Rules
-* **CAD Rules:** Parameterize fit clearances with `tol = 0.22` mm; provide a support-free `print_plate` render mode; enforce a `>= 1.2 mm` LiPo isolation deck above the `602626` cell; include a rigid rear backstop behind the TP4056 USB-C connector.
-* **PowerShell-Safe Commands:** Use Windows PowerShell 5.1 syntax (`;` + `$LASTEXITCODE` checks, `@' ... '@`, `--body-file`). Never use Bash heredocs (`<< 'EOF'`), `&&`/`||`, or POSIX-only utilities.
-* **Git & Releases:** Use [Conventional Commits](https://www.conventionalcommits.org/), work on `feat/issue-<X>-<slug>` branches targeting `main`, and never force-push (`git push --force`) `main`.
+## 7. CAD Rules
+* **OpenSCAD Constraints:** Parameterize fit clearances with `tol = 0.22` mm; provide a support-free `print_plate` render mode; enforce a `>= 1.2 mm` LiPo isolation deck above the `602626` cell; include a rigid rear backstop behind the TP4056 USB-C connector.
+
+## 7.5. v2 Custom PCB Rules (KiCad)
+* **4-Layer Stackup & Footprint:** Use a 4-layer stackup (`Signal / GND / 3.3V / Signal`) sized to match the `27.3 × 27.8 mm` OLED footprint.
+* **RF Module & Keep-Out:** Use the pre-certified **`ESP32-C3-MINI-1`** module with a strict copper keep-out zone on all layers underneath the PCB antenna.
+* **Power Path & USB-C Protection:**
+  * LiPo charger: **`MCP73831`** (`R_prog = 3.9 kΩ` for `~250 mA` charge current) or **`BQ24074`**.
+  * Regulator: **`AP2112K-3.3`** 3.3V LDO.
+  * USB-C interface: **`USBLC6-2SC6`** ESD protection IC and **`5.1 kΩ`** CC1/CC2 pull-down resistors for native USB-C sink detection.
+  * Battery sense: **`GPIO0`** ADC voltage divider (`2 × 470 kΩ` + `100 nF` decoupling capacitor).
+
+## 8. Autonomous Workflow & Safety Rules (`--dangerously-skip-permissions`)
+
+### Strict Workspace & Privacy Boundaries
+* **Stay Inside This Repo:** NEVER read, search, list, or modify any file or directory outside the `esp32-pulse-keychain` repository root. If a tool (`pio`, `openscad`, `node`, `gh`) is missing from `PATH`, stop and ask me for the path—never scan `C:\` or `F:\`.
+* **No Destructive Commands:** Never run `Remove-Item -Recurse -Force` (or `rm -rf`) on parent directories, never wipe `git` history, and never touch system/user config files outside this repo.
+* **Secrets Protection:** Never read, print, or commit `.env`, `*.env`, or live Supabase keys. Only edit `mobile/.env.example`.
+
+### "Me-Friendly" Execution Style
+* **Act Directly:** Edit files directly in the workspace, run local builds/checks (`pio run -e unit_a`, `pio run -e unit_b`, `npx tsc --noEmit` in `mobile/`), and fix any errors you introduce. Never give me code snippets to copy-paste manually.
+* **Keep Summaries Tight:** After finishing a task, report only: (1) files changed, (2) build/test results, and (3) any hardware/pinout risks or decisions I need to confirm.
+* **Hardware Sanity Check:** Never assume physical hardware is connected or powered. Flag any pin, voltage, or current conflict before changing `config.h` or `wiring.md`.
+
+### Windows PowerShell 5.1 & Git / `gh` Rules
+* **PowerShell-Safe Commands:** Use Windows PowerShell 5.1 syntax (`;` + `$LASTEXITCODE` checks, `@' ... '@`, `--body-file`). Never use Bash heredocs (`<< 'EOF'`), `&&`/`||`, or POSIX-only utilities. Avoid complex `gh api graphql` strings; prefer standard `gh issue`, `gh pr view`, and `gh pr create`.
+* **Branching & Commits:** Use Conventional Commits on `feat/issue-<X>-<slug>` branches targeting `main`. Never force-push (`git push --force`) or push directly to `main`.
+* **Mandatory Stop Gate:** Always STOP before running `git commit`, `git push`, `gh pr create`, or deleting tracked files. Show `git status` and a concise `git diff` summary and wait for my approval.
