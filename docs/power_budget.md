@@ -1,46 +1,28 @@
 # Power Budget & Battery Runtime — `esp32-pulse-keychain`
 
 Target Cell: **3.7V `400 mAh` (`1.48 Wh`) `602626` LiPo**
-Usable Capacity Factor: `85%` (`~340 mAh` effective before `~3.4–3.5 V` LDO/cutoff floor)
+Effective Usable Capacity: `~340 mAh` (`85%` derating before `~3.4–3.5 V` LDO/cutoff floor)
 
-> **Status:** Initial values below are design estimates (`[EST]`). Replace with bench-measured values (`[MEAS]`) using a Nordic PPK2 / INA219 / multimeter during **M5 (Issue #13)**.
-
----
-
-## 1. Subsystem Current Draw Breakdown
-
-| Subsystem / State | Estimated Draw | Measured Draw | Notes |
-| :--- | :--- | :--- | :--- |
-| **ESP32-C3 Active + Wi-Fi RX/TX** | `75–130 mA` (avg), `~250 mA` peak | `_TBD_ mA` | TX burst during MQTT publish/TLS handshake |
-| **ESP32-C3 Wi-Fi Modem Sleep** | `18–30 mA` | `_TBD_ mA` | Associated to AP; listens for DTIM beacons |
-| **ESP32-C3 Deep Sleep (`GPIO3` RTC wake)** | `45–150 µA` (+ board LDO `I_q`) | `_TBD_ µA` | Depends on Super Mini LDO & LED removal |
-| **0.96" SSD1306 OLED (Active Eyes/Alert)** | `10–18 mA` | `_TBD_ mA` | Scales with lit pixel percentage |
-| **0.96" SSD1306 OLED (`SSD1306_DISPLAYOFF`)** | `< 20 µA` | `_TBD_ µA` | Command `0xAE` sent before sleep |
-| **Coin ERM Motor (`GPIO4` PWM 70–100%)** | `50–85 mA` | `_TBD_ mA` | Pulsed intermittently (`200–600 ms` bursts) |
-| **TP4056 / DW01A Quiescent + Divider** | `< 15 µA` | `_TBD_ µA` | Optional `200 kΩ` divider adds `~19 µA` when ON |
+> **Status:** Initial figures are engineering estimates (`[EST]`). Replace with bench-measured values (`[MEAS]`) during **M5 (Issue #14)** using an INA219 / Nordic PPK2 / bench multimeter.
 
 ---
 
-## 2. Operating Mode Comparison (`400 mAh` Cell, `340 mAh` Usable)
+## 1. Operating Mode Comparison (`400 mAh` Cell, `340 mAh` Usable)
 
-| Operating Mode | Behavior | Avg. Current `[EST]` | Avg. Current `[MEAS]` | Projected Runtime `[EST]` | Projected Runtime `[MEAS]` |
+| Operating Mode | Hardware State | Current Draw `[EST]` | Current Draw `[MEAS]` | Projected Runtime `[EST]` | Projected Runtime `[MEAS]` |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **1. Active TX / OLED** | Wi-Fi active, OLED awake, periodic haptic ping | `~95–120 mA` | `_TBD_ mA` | **`~2.8–3.5 hours`** | `_TBD_` |
-| **2. Wi-Fi Modem Sleep (Instant Ping)** | Connected to Wi-Fi + MQTT keepalive; OLED off until ping arrives | `~22–28 mA` | `_TBD_ mA` | **`~12–15 hours`** | `_TBD_` |
-| **3. Deep Sleep + Periodic Wake Polling (2–5 min)** | Deep sleep between wakes (`~0.15 mA`); wakes every `2–5 min` for `~3 s` Wi-Fi/TLS check + `GPIO3` instant wake-to-send | `~1.2–2.8 mA` (avg) | `_TBD_ mA` | **`~5–11 days`** | `_TBD_` |
+| **1. BLE Advertising** | NimBLE advertising (waiting for phone auto-connect), OLED idle/off | `~14–22 mA` | `_TBD_ mA` | **`~15–24 hours`** | `_TBD_` |
+| **2. BLE Connected Idle (OLED off)** | Connected to companion phone with tuned BLE connection interval (`100–200 ms`) & slave latency; OLED off (`0xAE`) | `~8–15 mA` (modem/light sleep tuned) | `_TBD_ mA` | **`~22–42 hours`** | `_TBD_` |
+| **3. Active Ping (OLED on + Coin Motor)** | BLE TX/RX notify/write + SSD1306 eye/heart animation (`12–18 mA`) + `10 × 3 mm` ERM motor (`55–85 mA` PWM) | `~85–125 mA` (burst) | `_TBD_ mA` | **`~2.7–4.0 hours`** *(continuous; negligible per `1–2 s` ping)* | `_TBD_` |
+| **4. Deep Sleep (manual / timeout sleep)** | ESP32-C3 deep sleep with `GPIO3` RTC wakeup (`esp_deep_sleep_enable_gpio_wakeup`), OLED `DISPLAYOFF`, BLE off | `~50–180 µA` *(board LDO dependent)* | `_TBD_ µA` | **`~78–280 days`** *(shelf/standby)* | `_TBD_` |
 
 ---
 
-## 3. Deep-Sleep Duty-Cycle Reference Formula
+## 2. Daily Mixed-Use Projection (Pocket Keychain Scenario)
 
-For periodic wake polling with period $T_{\text{cycle}}$ (seconds), active wake duration $t_{\text{wake}}$ (seconds) at average wake current $I_{\text{wake}}$, and deep-sleep current $I_{\text{sleep}}$:
+Assuming **14 hours/day** BLE Connected Idle (OLED off, tuned BLE connection interval), **10 minutes/day** BLE Advertising/reconnect, **30 pings/day** (`~2 s` each of OLED + coin motor active burst), and **10 hours/day** Deep Sleep (overnight timeout or switch-off):
 
-$$I_{\text{avg}} = \frac{(I_{\text{wake}} \cdot t_{\text{wake}}) + \left(I_{\text{sleep}} \cdot (T_{\text{cycle}} - t_{\text{wake}})\right)}{T_{\text{cycle}}}$$
+$$\text{Daily Charge} \approx (14\text{ h} \times 11\text{ mA}) + (0.17\text{ h} \times 18\text{ mA}) + (0.017\text{ h} \times 105\text{ mA}) + (10\text{ h} \times 0.15\text{ mA}) \approx \mathbf{160\text{ mAh/day}}$$
 
-$$\text{Runtime (hours)} = \frac{340\text{ mAh}}{I_{\text{avg}}\text{ (mA)}}$$
-
-### Example Estimates (assuming $I_{\text{wake}} \approx 90\text{ mA}$, $t_{\text{wake}} \approx 3.0\text{ s}$, $I_{\text{sleep}} \approx 0.15\text{ mA}$):
-* **2-minute polling (`120 s`):** $I_{\text{avg}} \approx \frac{90 \times 3 + 0.15 \times 117}{120} \approx \mathbf{2.40\text{ mA}}$ → `~141 hours` (**`~5.9 days`**)
-* **5-minute polling (`300 s`):** $I_{\text{avg}} \approx \frac{90 \times 3 + 0.15 \times 297}{300} \approx \mathbf{1.05\text{ mA}}$ → `~324 hours` (**`~13.5 days`**)
-
-*(Actual `t_wake` depends on Wi-Fi BSSID/channel caching and TLS session resumption; see M5 Issue #12 & #13.)*
+- **Projected Mixed-Use Battery Life `[EST]`:** **`~2.1 days`** per charge (`340 mAh / 160 mAh/day`) — rechargeable in `~1.5 hours` via TP4056 (`R3 = 3.9–4.7 kΩ`, `255–307 mA`).
+- **Continuous All-Day Connected Idle `[EST]`:** **`~22–42 hours`** depending on ESP32-C3 light-sleep & BLE connection interval tuning (to be measured in M5).

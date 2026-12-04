@@ -4,14 +4,20 @@
 .vscode/c_cpp_properties.json
 .vscode/ipch/
 
-# Local firmware secrets (NEVER commit)
-firmware/include/secrets.h
+# Mobile / Node / Expo artifacts & secrets
+mobile/node_modules/
+mobile/.expo/
+mobile/android/
+mobile/ios/
+*.env
+.env.local
+!**/.env.example
 
 # OpenSCAD temporary & backup files
 *.scad~
 *.backup
 
-# Note: Exported STL and 3MF plates in cad/exports/ are intentionally tracked.
+# Exported print plates are intentionally tracked
 !cad/exports/*.stl
 !cad/exports/*.3mf
 
