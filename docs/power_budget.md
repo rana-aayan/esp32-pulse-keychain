@@ -1,6 +1,6 @@
 # Power Budget & Battery Runtime — `esp32-pulse-keychain`
 
-Target Cell: **3.7V `400 mAh` (`1.48 Wh`) `602626` LiPo**
+Target Cell: **3.7V `400 mAh` (`1.48 Wh`) `502535` LiPo (`5.0 × 25.0 × 35.0 mm`)**
 Effective Usable Capacity: `~340 mAh` (`85%` derating before `~3.4–3.5 V` LDO/cutoff floor)
 
 > **Status:** Initial figures are engineering estimates (`[EST]`). Replace with bench-measured values (`[MEAS]`) during **M5 (Issue #14)** using an INA219 / Nordic PPK2 / bench multimeter.
