@@ -3,7 +3,7 @@
 Pocket-sized, rechargeable **OLED & haptic keychains** built on the **ESP32-C3** across a unified 3-phase product evolution:
 
 1. **v1.0 Standalone Pocket Gadget:** Single ESP32-C3 Super Mini unit with animated OLED faces, PWM haptics, and a playable 30 FPS **Chrome Dino Runner** mini-game with persistent NVS high score (`Preferences.h`) so Unit A is fun right away.
-2. **v1.5 Paired Long-Distance Keychain:** Inside a `35 × 39 × 21.6 mm` 3D-printed shell, each keychain auto-connects over **Bluetooth Low Energy (BLE)** (`h2zero/NimBLE-Arduino`) to its **React Native / Expo** companion mobile app, which relays encrypted pings over cellular/Wi-Fi via **Supabase Realtime / Push** so pressing Unit A vibrates and animates Unit B anywhere in the world.
+2. **v1.5 Paired Long-Distance Keychain:** Inside a `36.0 × 45.0 × 22.0 mm` 3D-printed shell, each keychain auto-connects over **Bluetooth Low Energy (BLE)** (`h2zero/NimBLE-Arduino`) to its **React Native / Expo** companion mobile app, which relays encrypted pings over cellular/Wi-Fi via **Supabase Realtime / Push** so pressing Unit A vibrates and animates Unit B anywhere in the world.
 3. **v2.0 Commercial-Ready Hardware:** Custom 4-layer KiCad PCB (`ESP32-C3-MINI-1`, `MCP73831` or `BQ24074` safe charger, `AP2112K-3.3` LDO, `USBLC6-2SC6` ESD, `5.1 kΩ` CC1/CC2 resistors, `GPIO0` battery voltage divider) inside a slim ~15 mm v2 enclosure.
 
 ---
@@ -29,7 +29,7 @@ Pocket-sized, rechargeable **OLED & haptic keychains** built on the **ESP32-C3**
 | **MCU** | ESP32-C3 Super Mini | `18.0 × 22.52 mm`, BLE 5.0, native USB-C CDC |
 | **Display** | 0.96" SSD1306 I2C OLED | `128 × 64`, addr `0x3C`, `27.3 × 27.8 mm` |
 | **Charger** | Type-C TP4056 Module | `17 × 28 mm`, **mandatory `R3` swap (`3.9–4.7 kΩ`)** |
-| **Battery** | 3.7V 400 mAh LiPo (`602626`) | `6 × 26 × 26 mm`, protected pouch cell |
+| **Battery** | 3.7V 400 mAh LiPo (`502535`) | `5.0 × 25.0 × 35.0 mm`, protected pouch cell |
 | **Haptics** | 10 × 3 mm 3V Coin ERM Motor | Switched via `2N2222` NPN + `1 kΩ` + `1N5819` |
 | **Controls** | `6 × 6 mm` Tactile + `SS12D00G3` | Momentary wake/ping button + SPDT power switch |
 
