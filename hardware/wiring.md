@@ -52,11 +52,11 @@
 ## 3. Power Path
 
 ```text
-  [502535 3.7V 400mAh LiPo]
+  [PowerMaster PM-6510 502535 3.7V 500mAh LiPo]
        | (+)         | (-)
        v             v
     +-------------------+
-    |  TP4056 Type-C    |  <-- R3 swapped to 3.9 kΩ (~307 mA) or 4.7 kΩ (~255 mA)
+    |  TP4056 Type-C    |  <-- R3 swapped to 4.7 kΩ through-hole (~255 mA, ~0.5C; verified)
     |  B+ / B-  Charger |
     +-------------------+
        | OUT+        | OUT-
@@ -80,4 +80,4 @@
 
 ## 4. Wire Gauge & Insulation
 * **Wire Gauge:** Use **`28–30 AWG` stranded silicone wire** (`28 AWG` for `B+/B-`, `OUT+/OUT-`, switch, and motor; `30 AWG` for `GPIO3`, `GPIO4`, `GPIO6`, `GPIO7`, `GPIO0`).
-* **Insulation:** Wrap all exposed solder pads on the TP4056 underside, `2N2222` leads, and switch pins with **Kapton tape** above the `>= 1.2 mm` printed LiPo isolation deck.
+* **Insulation & Enclosure Stack:** Wrap all exposed solder pads on the TP4056 underside, `2N2222` leads, and switch pins with **Kapton tape** above the `>= 1.2 mm` printed `battery_divider` isolation deck inside the `36.0 × 45.0 × 22.0 mm` 5-part shell (`front_body`, `mid_tray`, `back_cover`, `battery_divider`, `button_cap`).
