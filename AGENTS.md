@@ -12,8 +12,8 @@ Never alter pin assignments or hardware assumptions without updating `hardware/w
 ### Target BOM (Per Unit)
 * **MCU:** ESP32-C3 Super Mini (`18.0 × 22.52 mm`, Bluetooth 5.0 LE)
 * **Display:** 0.96" SSD1306 I2C OLED (`128 × 64`, 4-pin, `27.3 × 27.8 mm`, addr `0x3C`)
-* **Charger:** Type-C TP4056 module (`17 × 28 mm`) (**MUST swap `R3` from `1.2 kΩ` to `3.9 kΩ` or `4.7 kΩ`** to cap charge current at `~250–300 mA`)
-* **Battery:** `3.7 V 400 mAh` protected LiPo pouch (`502535`, `5.0 × 25.0 × 35.0 mm`)
+* **Charger:** Type-C TP4056 module (`17 × 28 mm`) (**`R3` swapped from `1.2 kΩ` to `4.7 kΩ` through-hole resistor** — caps CC charge current at `~255 mA`, `~0.5C` for the `500 mAh` cell; `3.9 kΩ` / `~307 mA` also acceptable)
+* **Battery:** `PowerMaster PM-6510` `3.7 V 500 mAh` protected LiPo pouch (`502535`, `5.0 × 25.0 × 35.0 mm`) — physically test-fitted in the printed `back_cover`
 * **Haptics:** `10 × 3 mm` 3V coin ERM vibration motor driven via `2N2222` NPN + `1 kΩ` base resistor + `1N5819` flyback diode
 * **Controls:** `6 × 6 mm` tactile push button + `SS12D00G3` mini SPDT power slide switch
 
@@ -46,7 +46,7 @@ esp32-pulse-keychain/
 ├── README.md
 ├── .gitignore
 ├── cad/
-│   ├── keychain_enclosure.scad     # Parametric OpenSCAD shell (36.0×45.0×22.0 mm)
+│   ├── keychain_enclosure.scad     # Parametric 5-part OpenSCAD shell (36.0×45.0×22.0 mm)
 │   └── exports/                    # Exported STL / 3MF print plates
 ├── hardware/
 │   ├── bom.md                      # Part specs & TP4056 R3 charge-current math
@@ -92,7 +92,7 @@ esp32-pulse-keychain/
 * **Secrets Hygiene:** Keep `.env` and `*.env` gitignored; document all required keys (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_PAIR_ROOM_ID`) in `mobile/.env.example`.
 
 ## 7. CAD Rules
-* **OpenSCAD Constraints:** Parameterize fit clearances with `tol = 0.22` mm; provide a support-free `print_plate` render mode; enforce a `>= 1.2 mm` LiPo isolation deck above the `502535` cell; include a rigid rear backstop behind the TP4056 USB-C connector.
+* **OpenSCAD Constraints:** `36.0 × 45.0 × 22.0 mm` 5-part support-free sandwich (`front_body`, `mid_tray`, `back_cover`, `battery_divider`, `button_cap`); parameterize fit clearances with `tol = 0.22` mm; provide a support-free `print_plate` render mode; enforce a `>= 1.2 mm` LiPo isolation deck above the `502535` cell; include a rigid rear backstop behind the TP4056 USB-C connector.
 
 ## 7.5. v2 Custom PCB Rules (KiCad)
 * **4-Layer Stackup & Footprint:** Use a 4-layer stackup (`Signal / GND / 3.3V / Signal`) sized to match the `27.3 × 27.8 mm` OLED footprint.
