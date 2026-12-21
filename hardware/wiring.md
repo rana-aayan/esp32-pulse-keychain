@@ -9,10 +9,10 @@
 | Function | ESP32-C3 Pin | Mode / Type | Connected To | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **Push Button (Ping / Wake)** | `GPIO3` | Input (`INPUT_PULLUP`) | `6 × 6 mm` tactile switch -> `GND` | RTC-capable (`GPIO0–GPIO5`); active LOW deep-sleep wake |
-| **Vibration Motor (PWM)** | `GPIO4` | Output (LEDC PWM) | `1 kΩ` -> `2N2222` Base | Never drive motor directly from GPIO |
+| **Vibration Motor (PWM)** | `GPIO4` | Output (LEDC PWM) | `1 kΩ` -> `2N2222A` / `MPS 2222` Base | Never drive motor directly from GPIO |
 | **OLED I2C SDA** | `GPIO6` | Bidirectional I2C | SSD1306 `SDA` | Non-strapping pin |
 | **OLED I2C SCL** | `GPIO7` | Output I2C | SSD1306 `SCL` | Non-strapping pin |
-| **Optional Battery Sense** | `GPIO0` | Analog Input (`ADC1_CH0`) | `100 kΩ / 100 kΩ` divider | Reports `battery_pct` in BLE `TX_NOTIFY` |
+| **Battery Sense** | `GPIO0` | Analog Input (`ADC1_CH0`) | `100 kΩ / 100 kΩ` divider | Installed on Unit A; reports `battery_pct` in OLED Status & BLE `TX_NOTIFY` |
 | **OLED Power** | `3V3` / `GND` | Regulated `3.3 V` | SSD1306 `VCC` / `GND` | Powered from onboard `3.3 V` LDO |
 
 > **Critical ESP32-C3 Rules:**

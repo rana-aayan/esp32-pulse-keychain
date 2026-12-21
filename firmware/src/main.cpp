@@ -1,456 +1,361 @@
-#include <Adafruit_GFX.h>
-#include <Adafruit_SSD1306.h>
 #include <Arduino.h>
-#include <NimBLEDevice.h>
-#include <Preferences.h>
-#include <Wire.h>
-#include <atomic>
-#include <esp_sleep.h>
-#include <esp_system.h>
+#include <cstdio>
+#include <cstring>
 
+#include "ble_link.h"
 #include "ble_protocol.h"
 #include "config.h"
+#include "display_ui.h"
+#include "game_dino.h"
+#include "haptics.h"
+#include "power_mgr.h"
 
 namespace {
 
-Preferences g_prefs;
-NimBLEServer* g_bleServer = nullptr;
-NimBLECharacteristic* g_txNotifyChar = nullptr;
-NimBLECharacteristic* g_rxWriteChar = nullptr;
-Adafruit_SSD1306 g_display(pulse_cfg::OLED_WIDTH, pulse_cfg::OLED_HEIGHT, &Wire, -1);
+pulse_ui::DisplayUI g_display;
+pulse_game::GameDino g_dino;
+pulse_haptics::Haptics g_haptics;
+pulse_ble_link::BleLink g_ble;
+pulse_power::PowerMgr g_power;
 
-std::atomic<bool> g_bleConnected{false};
-std::atomic<uint32_t> g_rxWriteCount{0};
-
-uint32_t g_nvsBootCount = 0;
-bool g_nvsOk = false;
-bool g_bleOk = false;
-bool g_pwmOk = false;
-uint32_t g_pwmFreqActual = 0;
-bool g_i2cBusOk = false;
-bool g_oledDetected = false;
-bool g_oledInitOk = false;
-uint8_t g_oledAddr = pulse_cfg::OLED_I2C_ADDR;
-int g_sdaIdleLevel = -1;
-int g_sclIdleLevel = -1;
-bool g_gpioWakeOk = false;
-bool g_adcOk = false;
-bool g_frameLoopOk = false;
-
-uint32_t g_frameMinUs = 0;
-uint32_t g_frameAvgUs = 0;
-uint32_t g_frameMaxUs = 0;
-uint16_t g_lastAdcRaw = 0;
-uint32_t g_lastAdcMv = 0;
+// Page & button state machine
+uint32_t g_pageEnteredMs = 0;
+uint32_t g_lastDinoStepMs = 0;
+uint32_t g_lastBatBleSyncMs = 0;
 uint32_t g_lastHeartbeatMs = 0;
-uint32_t g_lastOledFrameMs = 0;
-uint8_t g_oledPage = 0;
-uint32_t g_oledPageStartedMs = 0;
 
-class SanityServerCallbacks : public NimBLEServerCallbacks {
-    void onConnect(NimBLEServer* /*pServer*/, NimBLEConnInfo& /*connInfo*/) override {
-        g_bleConnected.store(true);
+// Non-blocking debounced button state
+int g_btnRawLast = HIGH;
+int g_btnStable = HIGH;
+uint32_t g_btnEdgeMs = 0;
+uint32_t g_btnDownMs = 0;
+bool g_btnLongFired = false;
+bool g_btnConsumeWake = false;
+bool g_pendingSingleTap = false;
+uint32_t g_pendingSingleTapAtMs = 0;
+uint32_t g_btnPressCount = 0;
+
+// Non-blocking serial line buffer for CLI & clock sync
+char g_serialLine[64] = {};
+uint8_t g_serialLen = 0;
+
+const char* screenModeName(pulse_ui::ScreenMode m) {
+    switch (m) {
+        case pulse_ui::ScreenMode::EYES:   return "EYES";
+        case pulse_ui::ScreenMode::STATUS: return "STATUS";
+        case pulse_ui::ScreenMode::DINO:   return "DINO";
+        default:                           return "?";
     }
+}
 
-    void onDisconnect(NimBLEServer* /*pServer*/, NimBLEConnInfo& /*connInfo*/, int /*reason*/) override {
-        g_bleConnected.store(false);
-        NimBLEDevice::startAdvertising();
+const char* idleStageName(pulse_power::IdleStage s) {
+    switch (s) {
+        case pulse_power::IdleStage::ACTIVE_HAPPY:     return "ACTIVE_HAPPY";
+        case pulse_power::IdleStage::CALM_IDLE:        return "CALM_IDLE";
+        case pulse_power::IdleStage::LONELY_SAD:       return "LONELY_SAD";
+        case pulse_power::IdleStage::SLEEPY_DIM:       return "SLEEPY_DIM";
+        case pulse_power::IdleStage::OLED_OFF:         return "OLED_OFF";
+        case pulse_power::IdleStage::DEEP_SLEEP_READY: return "DEEP_SLEEP";
+        default:                                       return "?";
     }
-};
+}
 
-class SanityRxCallbacks : public NimBLECharacteristicCallbacks {
-    void onWrite(NimBLECharacteristic* pCharacteristic, NimBLEConnInfo& /*connInfo*/) override {
-        std::string val = pCharacteristic->getValue();
-        g_rxWriteCount.fetch_add(1);
-        Serial.printf("[BLE RX] len=%u", static_cast<unsigned>(val.size()));
-        for (size_t i = 0; i < val.size(); ++i) {
-            Serial.printf(" 0x%02X", static_cast<uint8_t>(val[i]));
+void goToScreen(pulse_ui::ScreenMode mode, uint32_t nowMs) {
+    g_display.setScreenMode(mode, nowMs);
+    g_pageEnteredMs = nowMs;
+    if (mode == pulse_ui::ScreenMode::DINO && !g_dino.isPlaying()) {
+        g_dino.enterLobby(nowMs);
+    }
+}
+
+void launchDinoGame(uint32_t nowMs) {
+    g_dino.startRun(nowMs);
+    g_lastDinoStepMs = nowMs;
+    g_display.setScreenMode(pulse_ui::ScreenMode::DINO, nowMs);
+    g_display.setHoldProgress(0.0f);
+    g_pageEnteredMs = nowMs;
+    g_haptics.play(pulse_haptics::Pattern::LAUNCH_BUZZ, nowMs);
+    Serial.printf("[DINO] Run started (HI=%lu)\n", static_cast<unsigned long>(g_dino.highScore()));
+}
+
+void exitDinoToEyes(uint32_t nowMs) {
+    g_dino.enterLobby(nowMs);
+    g_display.setHoldProgress(0.0f);
+    goToScreen(pulse_ui::ScreenMode::EYES, nowMs);
+    g_display.setMood(pulse_ui::Mood::HAPPY, nowMs);
+    g_haptics.play(pulse_haptics::Pattern::PAGE_TICK, nowMs);
+    Serial.println("[DINO] Exited to EYES");
+}
+
+void executeSingleTapAction(uint32_t nowMs) {
+    const auto mode = g_display.screenMode();
+    if (mode == pulse_ui::ScreenMode::EYES) {
+        goToScreen(pulse_ui::ScreenMode::STATUS, nowMs);
+        g_haptics.play(pulse_haptics::Pattern::PAGE_TICK, nowMs);
+    } else if (mode == pulse_ui::ScreenMode::STATUS) {
+        g_dino.enterLobby(nowMs);
+        goToScreen(pulse_ui::ScreenMode::DINO, nowMs);
+        g_haptics.play(pulse_haptics::Pattern::PAGE_TICK, nowMs);
+    } else if (mode == pulse_ui::ScreenMode::DINO) {
+        if (g_dino.state() == pulse_game::State::LOBBY) {
+            goToScreen(pulse_ui::ScreenMode::EYES, nowMs);
+            g_display.setMood(pulse_ui::Mood::HAPPY, nowMs);
+            g_haptics.play(pulse_haptics::Pattern::PAGE_TICK, nowMs);
+        } else if (g_dino.state() == pulse_game::State::GAME_OVER) {
+            launchDinoGame(nowMs);
         }
-        Serial.println();
-    }
-};
-
-const char* resetReasonStr(esp_reset_reason_t reason) {
-    switch (reason) {
-        case ESP_RST_POWERON:  return "POWERON";
-        case ESP_RST_SW:       return "SW";
-        case ESP_RST_PANIC:    return "PANIC";
-        case ESP_RST_INT_WDT:  return "INT_WDT";
-        case ESP_RST_TASK_WDT: return "TASK_WDT";
-        case ESP_RST_WDT:      return "WDT";
-        case ESP_RST_DEEPSLEEP:return "DEEPSLEEP";
-        case ESP_RST_BROWNOUT: return "BROWNOUT";
-        case ESP_RST_USB:      return "USB";
-        default:               return "OTHER";
     }
 }
 
-bool testNvs() {
-    if (!g_prefs.begin("pulse_sanity", false)) {
-        return false;
-    }
-    const uint32_t prev = g_prefs.getUInt("boot_cnt", 0);
-    const uint32_t next = prev + 1;
-    const uint32_t magic = 0x50554C53;  // "PULS"
-    g_prefs.putUInt("boot_cnt", next);
-    g_prefs.putUInt("magic", magic);
-    g_prefs.end();
-
-    if (!g_prefs.begin("pulse_sanity", true)) {
-        return false;
-    }
-    const uint32_t readCnt = g_prefs.getUInt("boot_cnt", 0);
-    const uint32_t readMagic = g_prefs.getUInt("magic", 0);
-    g_prefs.end();
-
-    g_nvsBootCount = readCnt;
-    return (readCnt == next) && (readMagic == magic);
+void executeDoubleTapPing(uint32_t nowMs) {
+    const uint8_t batPct = g_power.batteryPercent();
+    const bool sent = g_ble.sendPing(pulse_ble::PingCode::HEARTBEAT, batPct);
+    g_display.triggerPing(pulse_ble::PingCode::HEARTBEAT, nowMs);
+    g_haptics.play(pulse_haptics::Pattern::HEARTBEAT, nowMs);
+    Serial.printf("[BLE] Double-tap HEARTBEAT ping %s (bat=%u%%)\n",
+                  sent ? "NOTIFIED" : "LOCAL_ONLY", batPct);
 }
 
-bool testNimBle() {
-    NimBLEDevice::init(BLE_DEVICE_NAME);
-    g_bleServer = NimBLEDevice::createServer();
-    if (!g_bleServer) {
-        return false;
-    }
-    g_bleServer->setCallbacks(new SanityServerCallbacks());
-
-    NimBLEService* service = g_bleServer->createService(pulse_ble::SERVICE_UUID);
-    if (!service) {
-        return false;
+void updateButton(uint32_t nowMs) {
+    const int raw = digitalRead(pulse_cfg::PIN_BUTTON);
+    if (raw != g_btnRawLast) {
+        g_btnRawLast = raw;
+        g_btnEdgeMs = nowMs;
     }
 
-    g_txNotifyChar = service->createCharacteristic(
-        pulse_ble::CHAR_TX_NOTIFY_UUID,
-        NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ);
-
-    g_rxWriteChar = service->createCharacteristic(
-        pulse_ble::CHAR_RX_WRITE_UUID,
-        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
-
-    if (!g_txNotifyChar || !g_rxWriteChar) {
-        return false;
+    // Fire deferred single-tap on EYES (only used when BLE connected to allow double-tap ping)
+    if (g_pendingSingleTap && static_cast<int32_t>(nowMs - g_pendingSingleTapAtMs) >= 0) {
+        g_pendingSingleTap = false;
+        executeSingleTapAction(nowMs);
     }
 
-    const uint8_t initPacket[pulse_ble::PACKET_LEN] = {
-        static_cast<uint8_t>(pulse_ble::PingCode::HEARTBEAT),
-        pulse_ble::BATTERY_UNKNOWN};
-    g_txNotifyChar->setValue(initPacket, pulse_ble::PACKET_LEN);
-    g_rxWriteChar->setCallbacks(new SanityRxCallbacks());
+    if ((nowMs - g_btnEdgeMs) >= pulse_cfg::BTN_DEBOUNCE_MS && raw != g_btnStable) {
+        g_btnStable = raw;
 
-    g_bleServer->start();
+        if (g_btnStable == LOW) {
+            // Button pressed DOWN
+            ++g_btnPressCount;
+            g_btnDownMs = nowMs;
+            g_btnLongFired = false;
+            g_power.noteActivity(nowMs);
 
-    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-    if (!adv) {
-        return false;
-    }
-    adv->addServiceUUID(pulse_ble::SERVICE_UUID);
-    adv->setName(BLE_DEVICE_NAME);
-    adv->enableScanResponse(true);
-    return adv->start();
-}
-
-bool testPwm() {
-#if ESP_ARDUINO_VERSION_MAJOR >= 3
-    if (!ledcAttachChannel(pulse_cfg::PIN_MOTOR_PWM,
-                           pulse_cfg::HAPTIC_PWM_FREQ_HZ,
-                           pulse_cfg::HAPTIC_PWM_RES_BITS,
-                           pulse_cfg::HAPTIC_PWM_CHANNEL)) {
-        Serial.println("[PWM] ledcAttachChannel failed");
-        return false;
-    }
-    if (!ledcWrite(pulse_cfg::PIN_MOTOR_PWM, 128)) {
-        Serial.println("[PWM] ledcWrite(128) failed");
-        return false;
-    }
-    delay(2);  // Allow at least one 5 kHz PWM period for shadow register latch
-    const uint32_t mid = ledcRead(pulse_cfg::PIN_MOTOR_PWM);
-    g_pwmFreqActual = ledcReadFreq(pulse_cfg::PIN_MOTOR_PWM);
-    ledcWrite(pulse_cfg::PIN_MOTOR_PWM, 0);
-    delay(2);
-    const uint32_t zero = ledcRead(pulse_cfg::PIN_MOTOR_PWM);
-    Serial.printf("[PWM] mid=%lu zero=%lu freq=%lu Hz\n",
-                  static_cast<unsigned long>(mid),
-                  static_cast<unsigned long>(zero),
-                  static_cast<unsigned long>(g_pwmFreqActual));
-    return (mid == 128) && (zero == 0) && (g_pwmFreqActual > 0);
-#else
-    const double actualFreq = ledcSetup(pulse_cfg::HAPTIC_PWM_CHANNEL,
-                                        pulse_cfg::HAPTIC_PWM_FREQ_HZ,
-                                        pulse_cfg::HAPTIC_PWM_RES_BITS);
-    if (actualFreq <= 0.0) {
-        return false;
-    }
-    ledcAttachPin(pulse_cfg::PIN_MOTOR_PWM, pulse_cfg::HAPTIC_PWM_CHANNEL);
-    ledcWrite(pulse_cfg::HAPTIC_PWM_CHANNEL, 128);
-    delay(2);
-    const uint32_t mid = ledcRead(pulse_cfg::HAPTIC_PWM_CHANNEL);
-    g_pwmFreqActual = static_cast<uint32_t>(actualFreq);
-    ledcWrite(pulse_cfg::HAPTIC_PWM_CHANNEL, 0);
-    delay(2);
-    const uint32_t zero = ledcRead(pulse_cfg::HAPTIC_PWM_CHANNEL);
-    return (mid == 128) && (zero == 0);
-#endif
-}
-
-bool testI2cAndOledProbe() {
-    delay(50);  // Allow SSD1306 charge-pump power rail to settle on cold boot
-    pinMode(pulse_cfg::PIN_I2C_SDA, INPUT_PULLUP);
-    pinMode(pulse_cfg::PIN_I2C_SCL, INPUT_PULLUP);
-    delay(2);
-    g_sdaIdleLevel = digitalRead(pulse_cfg::PIN_I2C_SDA);
-    g_sclIdleLevel = digitalRead(pulse_cfg::PIN_I2C_SCL);
-    Serial.printf("[I2C] Idle levels before Wire.begin: SDA(GPIO%u)=%d SCL(GPIO%u)=%d\n",
-                  pulse_cfg::PIN_I2C_SDA, g_sdaIdleLevel,
-                  pulse_cfg::PIN_I2C_SCL, g_sclIdleLevel);
-
-    // Start at 100 kHz first for reliable breadboard/jumper detection, then try 400 kHz.
-    if (!Wire.begin(pulse_cfg::PIN_I2C_SDA, pulse_cfg::PIN_I2C_SCL, 100000)) {
-        return false;
-    }
-    Wire.setTimeOut(50);
-
-    g_oledDetected = false;
-    uint8_t foundCount = 0;
-    for (uint8_t addr = 0x08; addr <= 0x77; ++addr) {
-        Wire.beginTransmission(addr);
-        const uint8_t err = Wire.endTransmission();
-        if (err == 0) {
-            foundCount++;
-            if (addr == 0x3C || addr == 0x3D) {
-                g_oledDetected = true;
-                g_oledAddr = addr;
+            // If OLED was off/dimmed, wake gracefully first
+            if (!g_display.isAwake()) {
+                g_display.wake(nowMs);
+                goToScreen(pulse_ui::ScreenMode::EYES, nowMs);
+                g_display.setMood(pulse_ui::Mood::HAPPY, nowMs);
+                g_haptics.play(pulse_haptics::Pattern::WAKE_GREET, nowMs);
+                g_btnConsumeWake = true;
+                Serial.println("[BTN] Woke OLED from sleep");
+                return;
             }
-            Serial.printf("[I2C] Device ACK at 0x%02X\n", addr);
-        }
-    }
-    if (foundCount == 0) {
-        Serial.println("[I2C] Scan complete: 0 devices found on SDA=GPIO6 / SCL=GPIO7");
-        // Diagnostic only: check if SDA and SCL jumper wires were swapped on GPIO6/GPIO7.
-        Wire.end();
-        if (Wire.begin(pulse_cfg::PIN_I2C_SCL, pulse_cfg::PIN_I2C_SDA, 100000)) {
-            Wire.setTimeOut(50);
-            for (uint8_t addr = 0x08; addr <= 0x77; ++addr) {
-                Wire.beginTransmission(addr);
-                if (Wire.endTransmission() == 0) {
-                    Serial.printf("[I2C] HINT: Device 0x%02X responded with SDA=GPIO%u, SCL=GPIO%u (SDA/SCK wires swapped!)\n",
-                                  addr, pulse_cfg::PIN_I2C_SCL, pulse_cfg::PIN_I2C_SDA);
+            g_btnConsumeWake = false;
+            g_display.setDim(false);
+
+            // Instant zero-latency jump during active Dino gameplay!
+            if (g_display.screenMode() == pulse_ui::ScreenMode::DINO && g_dino.isPlaying()) {
+                g_dino.requestJump(nowMs);
+                g_haptics.play(pulse_haptics::Pattern::TAP_LIGHT, nowMs);
+                return;
+            }
+        } else {
+            // Button RELEASED
+            g_display.setHoldProgress(0.0f);
+            if (g_btnConsumeWake || g_btnLongFired) {
+                g_btnConsumeWake = false;
+                g_btnLongFired = false;
+                return;
+            }
+
+            // Ignore release edge after an active Dino jump
+            if (g_display.screenMode() == pulse_ui::ScreenMode::DINO && g_dino.isPlaying()) {
+                return;
+            }
+
+            g_pageEnteredMs = nowMs;
+
+            // On EYES while BLE is connected, support double-tap partner ping
+            if (g_display.screenMode() == pulse_ui::ScreenMode::EYES && g_ble.isConnected()) {
+                if (g_pendingSingleTap) {
+                    g_pendingSingleTap = false;
+                    executeDoubleTapPing(nowMs);
+                } else {
+                    g_pendingSingleTap = true;
+                    g_pendingSingleTapAtMs = nowMs + pulse_cfg::BTN_DOUBLE_PRESS_MS;
                 }
+            } else {
+                executeSingleTapAction(nowMs);
             }
-            Wire.end();
         }
-        Wire.begin(pulse_cfg::PIN_I2C_SDA, pulse_cfg::PIN_I2C_SCL, 100000);
-        g_oledInitOk = false;
-        return true;
     }
 
-    if (g_oledDetected) {
-        Wire.setClock(pulse_cfg::OLED_I2C_CLOCK_HZ);
-        g_oledInitOk = g_display.begin(SSD1306_SWITCHCAPVCC, g_oledAddr, false, false);
-        Serial.printf("[OLED] Adafruit_SSD1306 init (0x%02X @ %lu Hz): %s\n",
-                      g_oledAddr,
-                      static_cast<unsigned long>(pulse_cfg::OLED_I2C_CLOCK_HZ),
-                      g_oledInitOk ? "PASS" : "FAIL");
-        if (g_oledInitOk) {
-            g_display.clearDisplay();
-            g_display.setTextColor(SSD1306_WHITE);
-            g_display.display();
+    // Long-press handling (2.0 seconds) + smooth visual hold progress bar
+    if (g_btnStable == LOW && !g_btnConsumeWake && !g_btnLongFired) {
+        const uint32_t heldMs = nowMs - g_btnDownMs;
+        const bool inPlayingDino = (g_display.screenMode() == pulse_ui::ScreenMode::DINO && g_dino.isPlaying());
+
+        if (heldMs >= 260) {
+            const float prog = static_cast<float>(heldMs - 260) /
+                               static_cast<float>(pulse_cfg::BTN_LONG_PRESS_MS - 260);
+            g_display.setHoldProgress(prog);
+        }
+
+        if (heldMs >= pulse_cfg::BTN_LONG_PRESS_MS) {
+            g_btnLongFired = true;
+            g_pendingSingleTap = false;
+            g_display.setHoldProgress(0.0f);
+
+            if (inPlayingDino || (g_display.screenMode() == pulse_ui::ScreenMode::DINO &&
+                                  g_dino.state() == pulse_game::State::GAME_OVER)) {
+                exitDinoToEyes(nowMs);
+            } else {
+                launchDinoGame(nowMs);
+            }
         }
     }
-    return true;
 }
 
-void renderOledSanityFrame(uint32_t nowMs) {
-    if (!g_oledInitOk) {
+void printStatus() {
+    const auto wc = g_power.getClock();
+    Serial.println();
+    Serial.println("============================================================");
+    Serial.printf("  esp32-pulse-keychain :: %s v1.0 Full Firmware (boot #%lu)\n",
+                  BLE_DEVICE_NAME, static_cast<unsigned long>(g_power.bootCount()));
+    Serial.println("------------------------------------------------------------");
+    Serial.printf("Screen / Page : %s | Mood=%u | Stage=%s\n",
+                  screenModeName(g_display.screenMode()),
+                  static_cast<unsigned>(g_display.currentMood()),
+                  idleStageName(g_power.idleStage()));
+    Serial.printf("OLED (0x%02X)   : %s @ %lu Hz | awake=%d\n",
+                  g_display.i2cAddress(),
+                  g_display.isReady() ? "READY" : "WAITING",
+                  static_cast<unsigned long>(g_display.i2cClockHz()),
+                  g_display.isAwake() ? 1 : 0);
+    Serial.printf("Battery GPIO0 : raw=%umV | Vbat=%umV | pct=%u%% | usb=%d | low=%d\n",
+                  g_power.rawAdcMilliVolts(),
+                  g_power.batteryMilliVolts(),
+                  g_power.batteryPercent(),
+                  g_power.isUsbPowered() ? 1 : 0,
+                  g_power.isLowBattery() ? 1 : 0);
+    Serial.printf("Clock (RTC)   : %02u:%02u:%02u (%s)\n",
+                  wc.hour24, wc.minute, wc.second,
+                  wc.synced ? "SYNCED" : "COMPILE_SEED");
+    Serial.printf("BLE GATT      : %s (%s) | rx=%lu\n",
+                  g_ble.isInitialized() ? (g_ble.isConnected() ? "CONNECTED" : "ADVERTISING") : "FAIL",
+                  BLE_DEVICE_NAME,
+                  static_cast<unsigned long>(g_ble.rxCount()));
+    Serial.printf("Button / Dino : GPIO3=%d (#%lu) | Dino HI=%lu | Motor=%s\n",
+                  digitalRead(pulse_cfg::PIN_BUTTON),
+                  static_cast<unsigned long>(g_btnPressCount),
+                  static_cast<unsigned long>(g_dino.highScore()),
+                  g_haptics.isPwmReady() ? "LEDC_OK" : "GPIO");
+    Serial.println("Commands      : r=status | T HH:MM[:SS]=set clock | E <epoch>");
+    Serial.println("                p1..p4=sim BLE ping | b <0..100|off>=sim battery");
+    Serial.println("                g=Dino | m=buzz | v=5s buzz | z=deep sleep | 0..9=mood");
+    Serial.println("============================================================");
+}
+
+void processSerialLine(const char* line, uint32_t nowMs) {
+    if (line[0] == '\0') {
         return;
     }
 
-    if (nowMs - g_oledPageStartedMs >= 3000) {
-        g_oledPageStartedMs = nowMs;
-        g_oledPage = (g_oledPage + 1) % 3;
-    }
-
-    g_display.clearDisplay();
-    g_display.drawRect(0, 0, pulse_cfg::OLED_WIDTH, pulse_cfg::OLED_HEIGHT, SSD1306_WHITE);
-    g_display.setTextSize(1);
-    g_display.setTextColor(SSD1306_WHITE);
-
-    if (g_oledPage == 0) {
-        // Page 1: Chip, Flash, Heap, NVS, BLE Identity (keep header in y=0..14 yellow band, body >=17)
-        g_display.fillRect(0, 0, pulse_cfg::OLED_WIDTH, 14, SSD1306_WHITE);
-        g_display.setTextColor(SSD1306_BLACK);
-        g_display.setCursor(3, 3);
-        g_display.printf("%s [1/3 SYS]", BLE_DEVICE_NAME);
-        g_display.setTextColor(SSD1306_WHITE);
-
-        g_display.setCursor(4, 17);
-        g_display.printf("%s r%u %luMHz",
-                         ESP.getChipModel(),
-                         ESP.getChipRevision(),
-                         static_cast<unsigned long>(ESP.getCpuFreqMHz()));
-        g_display.setCursor(4, 26);
-        g_display.printf("Flash:%luMB Heap:%luK",
-                         static_cast<unsigned long>(ESP.getFlashChipSize() / (1024UL * 1024UL)),
-                         static_cast<unsigned long>(ESP.getFreeHeap() / 1024UL));
-        g_display.setCursor(4, 35);
-        g_display.printf("NVS Boot #%lu: %s",
-                         static_cast<unsigned long>(g_nvsBootCount),
-                         g_nvsOk ? "OK" : "FAIL");
-        g_display.setCursor(4, 44);
-        g_display.printf("BLE:%s",
-                         g_bleOk ? NimBLEDevice::getAddress().toString().c_str() : "N/A");
-        g_display.setCursor(4, 53);
-        g_display.printf("OLED:0x%02X SDA%u/SCL%u",
-                         g_oledAddr, pulse_cfg::PIN_I2C_SDA, pulse_cfg::PIN_I2C_SCL);
-    } else if (g_oledPage == 1) {
-        // Page 2: All 8 Sanity Tests Summary
-        g_display.fillRect(0, 0, pulse_cfg::OLED_WIDTH, 14, SSD1306_WHITE);
-        g_display.setTextColor(SSD1306_BLACK);
-        g_display.setCursor(3, 3);
-        g_display.printf("%s [2/3 TESTS]", BLE_DEVICE_NAME);
-        g_display.setTextColor(SSD1306_WHITE);
-
-        g_display.setCursor(4, 17);
-        g_display.printf("1.CDC:OK    2.NVS:%s", g_nvsOk ? "OK" : "FL");
-        g_display.setCursor(4, 26);
-        g_display.printf("3.BLE:%s    4.PWM:%s", g_bleOk ? "OK" : "FL", g_pwmOk ? "OK" : "FL");
-        g_display.setCursor(4, 35);
-        g_display.printf("5.OLED:%s   6.BTN:%s", g_oledInitOk ? "OK" : "FL", g_gpioWakeOk ? "OK" : "FL");
-        g_display.setCursor(4, 44);
-        g_display.printf("7.ADC:%s    8.FPS:%s", g_adcOk ? "OK" : "FL", g_frameLoopOk ? "OK" : "FL");
-        g_display.setCursor(4, 53);
-        g_display.printf("FPS avg:%luus Up:%lus",
-                         static_cast<unsigned long>(g_frameAvgUs),
-                         static_cast<unsigned long>(nowMs / 1000));
-    } else {
-        // Page 3: Animated Eyes + Live GPIO3 / ADC1 / BLE State + Pixel Bounds
-        g_display.fillRect(0, 0, pulse_cfg::OLED_WIDTH, 14, SSD1306_WHITE);
-        g_display.setTextColor(SSD1306_BLACK);
-        g_display.setCursor(3, 3);
-        g_display.printf("%s [3/3 LIVE]", BLE_DEVICE_NAME);
-        g_display.setTextColor(SSD1306_WHITE);
-
-        const bool blink = ((nowMs % 2400) > 2200);
-        const int eyeH = blink ? 2 : 15;
-        const int eyeY = blink ? 26 : 20;
-        g_display.fillRoundRect(30, eyeY, 22, eyeH, 3, SSD1306_WHITE);
-        g_display.fillRoundRect(76, eyeY, 22, eyeH, 3, SSD1306_WHITE);
-        if (!blink) {
-            g_display.fillCircle(41, 27, 4, SSD1306_BLACK);
-            g_display.fillCircle(87, 27, 4, SSD1306_BLACK);
+    // Time sync: "T HH:MM" or "T HH:MM:SS"
+    if ((line[0] == 'T' || line[0] == 't') && line[1] == ' ') {
+        unsigned hh = 0, mm = 0, ss = 0;
+        const int parsed = std::sscanf(line + 2, "%u:%u:%u", &hh, &mm, &ss);
+        if (parsed >= 2 && hh <= 23 && mm <= 59 && ss <= 59) {
+            g_power.setWallTimeHHMM(static_cast<uint8_t>(hh), static_cast<uint8_t>(mm), static_cast<uint8_t>(ss));
+            g_display.setClock(g_power.getClock());
+            Serial.printf("[CLK] Time set to %02u:%02u:%02u\n", hh, mm, ss);
         }
-
-        g_display.setCursor(4, 42);
-        g_display.printf("BLE:%s RX:%lu",
-                         g_bleConnected.load() ? "CONN" : "ADV",
-                         static_cast<unsigned long>(g_rxWriteCount.load()));
-        g_display.setCursor(4, 53);
-        g_display.printf("BTN3:%d ADC0:%lumV",
-                         digitalRead(pulse_cfg::PIN_BUTTON),
-                         static_cast<unsigned long>(analogReadMilliVolts(pulse_cfg::PIN_BAT_ADC)));
+        return;
     }
 
-    g_display.display();
-}
-
-bool testGpioWake() {
-    pinMode(pulse_cfg::PIN_BUTTON, INPUT_PULLUP);
-    const esp_err_t err = esp_deep_sleep_enable_gpio_wakeup(
-        1ULL << pulse_cfg::PIN_BUTTON, ESP_GPIO_WAKEUP_GPIO_LOW);
-    return err == ESP_OK;
-}
-
-bool testAdc(uint16_t& rawOut, uint32_t& mvOut) {
-    pinMode(pulse_cfg::PIN_BAT_ADC, INPUT);
-    analogReadResolution(12);
-    rawOut = analogRead(pulse_cfg::PIN_BAT_ADC);
-    mvOut = analogReadMilliVolts(pulse_cfg::PIN_BAT_ADC);
-    return true;
-}
-
-bool testFrameLoop30Fps() {
-    constexpr uint32_t kFrames = 15;  // ~0.5 s non-blocking pacing benchmark
-    uint32_t lastUs = micros();
-    uint32_t nextFrameMs = millis() + pulse_cfg::GAME_FRAME_MS;
-    uint32_t sumUs = 0;
-    g_frameMinUs = UINT32_MAX;
-    g_frameMaxUs = 0;
-
-    uint32_t done = 0;
-    while (done < kFrames) {
-        const uint32_t nowMs = millis();
-        if (static_cast<int32_t>(nowMs - nextFrameMs) >= 0) {
-            const uint32_t nowUs = micros();
-            const uint32_t dtUs = nowUs - lastUs;
-            lastUs = nowUs;
-            nextFrameMs += pulse_cfg::GAME_FRAME_MS;
-
-            if (dtUs < g_frameMinUs) g_frameMinUs = dtUs;
-            if (dtUs > g_frameMaxUs) g_frameMaxUs = dtUs;
-            sumUs += dtUs;
-            done++;
+    // Unix epoch sync: "E 1797864000"
+    if ((line[0] == 'E' || line[0] == 'e') && line[1] == ' ') {
+        unsigned long ep = 0;
+        if (std::sscanf(line + 2, "%lu", &ep) == 1 && ep >= 1700000000UL) {
+            g_power.setUnixEpoch(static_cast<uint32_t>(ep));
+            g_display.setClock(g_power.getClock());
+            const auto wc = g_power.getClock();
+            Serial.printf("[CLK] Epoch synced -> %02u:%02u:%02u\n", wc.hour24, wc.minute, wc.second);
         }
-        yield();
+        return;
     }
-    g_frameAvgUs = sumUs / kFrames;
-    // Expect roughly 33.3 ms (33333 us) per frame within +/- 5 ms.
-    return (g_frameAvgUs >= 28000) && (g_frameAvgUs <= 38000);
+
+    // Battery simulation: "b 12" or "b off"
+    if ((line[0] == 'b' || line[0] == 'B') && line[1] == ' ') {
+        if (std::strncmp(line + 2, "off", 3) == 0) {
+            g_power.setDebugBatteryOverride(pulse_ble::BATTERY_UNKNOWN);
+            Serial.println("[BAT] Debug override cleared");
+        } else {
+            unsigned pct = 100;
+            if (std::sscanf(line + 2, "%u", &pct) == 1 && pct <= 100) {
+                g_power.setDebugBatteryOverride(static_cast<uint8_t>(pct));
+                Serial.printf("[BAT] Simulated battery = %u%% (low=%d)\n",
+                              pct, g_power.isLowBattery() ? 1 : 0);
+            }
+        }
+        return;
+    }
+
+    // Simulated BLE ping: "p1".."p4"
+    if ((line[0] == 'p' || line[0] == 'P') && line[1] >= '1' && line[1] <= '4') {
+        const auto code = static_cast<pulse_ble::PingCode>(line[1] - '0');
+        g_power.noteActivity(nowMs);
+        goToScreen(pulse_ui::ScreenMode::EYES, nowMs);
+        g_display.triggerPing(code, nowMs);
+        g_haptics.playForPing(code, nowMs);
+        Serial.printf("[SIM] Incoming BLE ping 0x%02X\n", static_cast<unsigned>(code));
+        return;
+    }
+
+    // Single-character commands
+    if (line[1] == '\0') {
+        using pulse_ui::Mood;
+        switch (line[0]) {
+            case 'r': case 'R': printStatus(); break;
+            case 'v': case 'V': g_haptics.play(pulse_haptics::Pattern::TEST_5S, nowMs); break;
+            case 'm': case 'M': g_haptics.play(pulse_haptics::Pattern::GAME_OVER, nowMs); break;
+            case 'g': case 'G': launchDinoGame(nowMs); break;
+            case 's': case 'S': g_display.begin(nowMs); printStatus(); break;
+            case 'z': case 'Z':
+                Serial.println("[PWR] Entering GPIO3 deep sleep on command...");
+                Serial.flush();
+                g_haptics.stop();
+                g_display.displayOff();
+                g_ble.shutdown();
+                g_power.enterDeepSleep();
+                break;
+            case '1': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::IDLE, nowMs); break;
+            case '2': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::HAPPY, nowMs); break;
+            case '3': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::LOVE, nowMs); break;
+            case '4': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::CURIOUS, nowMs); break;
+            case '5': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::WINK, nowMs); break;
+            case '6': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::SLEEPY, nowMs); break;
+            case '7': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::EXCITED, nowMs); break;
+            case '8': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::ACK, nowMs); break;
+            case '9': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::SAD, nowMs); break;
+            case '0': goToScreen(pulse_ui::ScreenMode::EYES, nowMs); g_display.setMood(Mood::LETHARGIC, nowMs); break;
+            default: break;
+        }
+    }
 }
 
-void printSanityReport(uint16_t adcRaw, uint32_t adcMv) {
-    Serial.println();
-    Serial.println("============================================================");
-    Serial.println("  esp32-pulse-keychain :: ESP32-C3 Hardware Sanity Report");
-    Serial.println("============================================================");
-    Serial.printf("Target Unit       : %s (BLE_DEVICE_NAME=%s)\n", UNIT_ID, BLE_DEVICE_NAME);
-    Serial.printf("Chip Model        : %s (rev %u, cores %u)\n",
-                  ESP.getChipModel(), ESP.getChipRevision(), ESP.getChipCores());
-    Serial.printf("CPU / Flash       : %lu MHz | %lu MB flash @ %lu MHz\n",
-                  static_cast<unsigned long>(ESP.getCpuFreqMHz()),
-                  static_cast<unsigned long>(ESP.getFlashChipSize() / (1024UL * 1024UL)),
-                  static_cast<unsigned long>(ESP.getFlashChipSpeed() / 1000000UL));
-    Serial.printf("Reset Reason      : %s (%d)\n",
-                  resetReasonStr(esp_reset_reason()), static_cast<int>(esp_reset_reason()));
-    Serial.printf("Free Heap         : %lu bytes (min %lu bytes)\n",
-                  static_cast<unsigned long>(ESP.getFreeHeap()),
-                  static_cast<unsigned long>(ESP.getMinFreeHeap()));
-    Serial.printf("BLE Address       : %s\n",
-                  g_bleOk ? NimBLEDevice::getAddress().toString().c_str() : "N/A");
-    Serial.println("------------------------------------------------------------");
-    Serial.printf("[1] USB-C CDC Serial (%lu baud)      : PASS\n",
-                  static_cast<unsigned long>(pulse_cfg::SERIAL_BAUD_RATE));
-    Serial.printf("[2] NVS Preferences R/W (boot #%lu)   : %s\n",
-                  static_cast<unsigned long>(g_nvsBootCount), g_nvsOk ? "PASS" : "FAIL");
-    Serial.printf("[3] NimBLE GATT + Adv (%s)   : %s\n",
-                  BLE_DEVICE_NAME, g_bleOk ? "PASS" : "FAIL");
-    Serial.printf("[4] LEDC PWM Haptics (GPIO%u, %luHz) : %s\n",
-                  pulse_cfg::PIN_MOTOR_PWM,
-                  static_cast<unsigned long>(g_pwmFreqActual),
-                  g_pwmOk ? "PASS" : "FAIL");
-    Serial.printf("[5] I2C Bus Init (SDA=%u, SCL=%u)     : %s (idle=%d/%d, OLED 0x%02X: %s)\n",
-                  pulse_cfg::PIN_I2C_SDA, pulse_cfg::PIN_I2C_SCL,
-                  g_i2cBusOk ? "PASS" : "FAIL",
-                  g_sdaIdleLevel, g_sclIdleLevel,
-                  g_oledAddr,
-                  g_oledInitOk ? "READY" : (g_oledDetected ? "DETECTED_INIT_FAIL" : "NOT_DETECTED"));
-    Serial.printf("[6] Button & RTC Wake (GPIO%u=%s)  : %s\n",
-                  pulse_cfg::PIN_BUTTON,
-                  digitalRead(pulse_cfg::PIN_BUTTON) == HIGH ? "HIGH" : "LOW",
-                  g_gpioWakeOk ? "PASS" : "FAIL");
-    Serial.printf("[7] Battery ADC1 (GPIO%u)            : %s (raw=%u, %lu mV)\n",
-                  pulse_cfg::PIN_BAT_ADC, g_adcOk ? "PASS" : "FAIL",
-                  adcRaw, static_cast<unsigned long>(adcMv));
-    Serial.printf("[8] 30 FPS Non-Blocking Loop         : %s (min=%lu avg=%lu max=%lu us)\n",
-                  g_frameLoopOk ? "PASS" : "FAIL",
-                  static_cast<unsigned long>(g_frameMinUs),
-                  static_cast<unsigned long>(g_frameAvgUs),
-                  static_cast<unsigned long>(g_frameMaxUs));
-    Serial.println("============================================================");
-    const bool allCorePass = g_nvsOk && g_bleOk && g_pwmOk && g_i2cBusOk &&
-                             g_gpioWakeOk && g_adcOk && g_frameLoopOk;
-    Serial.printf("OVERALL CORE SANITY: %s\n", allCorePass ? "ALL PASS" : "CHECK FAILURES");
-    Serial.println("Tip: Send 'r' to reprint report, 's' to rescan I2C/OLED.");
-    Serial.println();
+void pollSerial(uint32_t nowMs) {
+    while (Serial.available() > 0) {
+        const char c = static_cast<char>(Serial.read());
+        if (c == '\r' || c == '\n') {
+            if (g_serialLen > 0) {
+                g_serialLine[g_serialLen] = '\0';
+                processSerialLine(g_serialLine, nowMs);
+                g_serialLen = 0;
+            }
+        } else if (g_serialLen + 1 < sizeof(g_serialLine)) {
+            g_serialLine[g_serialLen++] = c;
+        }
+    }
 }
 
 }  // namespace
@@ -462,54 +367,169 @@ void setup() {
         delay(10);
     }
 
-    Serial.println();
-    Serial.printf("[BOOT] %s starting hardware sanity check...\n", BLE_DEVICE_NAME);
+    pinMode(pulse_cfg::PIN_BUTTON, INPUT_PULLUP);
+    g_haptics.begin();
 
-    g_nvsOk      = testNvs();
-    g_bleOk      = testNimBle();
-    g_pwmOk      = testPwm();
-    g_i2cBusOk   = testI2cAndOledProbe();
-    g_gpioWakeOk = testGpioWake();
-    g_adcOk      = testAdc(g_lastAdcRaw, g_lastAdcMv);
-    g_frameLoopOk = testFrameLoop30Fps();
+    const uint32_t now = millis();
+    g_power.begin(now);
+    g_dino.begin();
+    g_ble.begin(BLE_DEVICE_NAME);
 
-    printSanityReport(g_lastAdcRaw, g_lastAdcMv);
-    g_oledPageStartedMs = millis();
-    renderOledSanityFrame(g_oledPageStartedMs);
-    g_lastOledFrameMs = g_oledPageStartedMs;
-    g_lastHeartbeatMs = millis();
+    g_display.setDeviceLabel(BLE_DEVICE_NAME);
+    g_display.setClock(g_power.getClock());
+    g_display.setBatteryState(
+        g_power.batteryPercent(),
+        g_power.batteryMilliVolts(),
+        g_power.isUsbPowered(),
+        g_power.isLowBattery());
+    g_display.setMood(g_power.isLowBattery() ? pulse_ui::Mood::LETHARGIC : pulse_ui::Mood::HAPPY, now);
+    g_display.begin(now);
+
+    g_pageEnteredMs = now;
+    g_lastDinoStepMs = now;
+    g_lastBatBleSyncMs = now;
+    g_lastHeartbeatMs = now;
+
+    if (g_power.wokeFromDeepSleep()) {
+        g_haptics.play(pulse_haptics::Pattern::WAKE_GREET, now);
+    }
+
+    printStatus();
 }
 
 void loop() {
-    while (Serial.available() > 0) {
-        const int ch = Serial.read();
-        if (ch == 'r' || ch == 'R') {
-            testAdc(g_lastAdcRaw, g_lastAdcMv);
-            printSanityReport(g_lastAdcRaw, g_lastAdcMv);
-        } else if (ch == 's' || ch == 'S') {
-            g_i2cBusOk = testI2cAndOledProbe();
-            testAdc(g_lastAdcRaw, g_lastAdcMv);
-            printSanityReport(g_lastAdcRaw, g_lastAdcMv);
-            g_oledPageStartedMs = millis();
-            renderOledSanityFrame(g_oledPageStartedMs);
+    const uint32_t now = millis();
+
+    pollSerial(now);
+    updateButton(now);
+
+    // Handle incoming BLE time sync (optional 5-byte 0xFE extension)
+    uint32_t syncEpoch = 0;
+    if (g_ble.pollTimeSync(syncEpoch)) {
+        g_power.setUnixEpoch(syncEpoch);
+        Serial.printf("[BLE] Wall clock synced via BLE (%lu)\n", static_cast<unsigned long>(syncEpoch));
+    }
+
+    // Handle incoming BLE pings (2-byte GATT contract)
+    pulse_ble::PingCode rxCode = pulse_ble::PingCode::HEARTBEAT;
+    uint8_t rxPattern = 0;
+    if (g_ble.pollIncomingPing(rxCode, rxPattern)) {
+        g_power.noteActivity(now);
+        g_display.wake(now);
+        goToScreen(pulse_ui::ScreenMode::EYES, now);
+        g_display.triggerPing(rxCode, now);
+        g_haptics.playForPing(rxCode, now);
+        if (rxCode != pulse_ble::PingCode::ACK) {
+            g_ble.sendPing(pulse_ble::PingCode::ACK, g_power.batteryPercent());
+        }
+        Serial.printf("[BLE] Incoming ping 0x%02X (pat=%u)\n",
+                      static_cast<unsigned>(rxCode), rxPattern);
+    }
+
+    // Update power, battery ADC, and idle emotional lifecycle
+    const bool playingDino = (g_display.screenMode() == pulse_ui::ScreenMode::DINO && g_dino.isPlaying());
+    g_power.update(now, g_ble.isConnected(), playingDino);
+
+    // Sync telemetry into UI & BLE readable characteristic
+    g_display.setBleConnected(g_ble.isConnected());
+    g_display.setClock(g_power.getClock());
+    g_display.setBatteryState(
+        g_power.batteryPercent(),
+        g_power.batteryMilliVolts(),
+        g_power.isUsbPowered(),
+        g_power.isLowBattery());
+
+    if (now - g_lastBatBleSyncMs >= 10000) {
+        g_lastBatBleSyncMs = now;
+        g_ble.updateBattery(g_power.batteryPercent());
+    }
+
+    // 10-second inactivity auto-return back to EYES from any non-playing page
+    if (g_display.screenMode() != pulse_ui::ScreenMode::EYES && !playingDino) {
+        if ((now - g_pageEnteredMs) >= pulse_cfg::PAGE_AUTO_RETURN_MS) {
+            goToScreen(pulse_ui::ScreenMode::EYES, now);
         }
     }
 
-    const uint32_t now = millis();
-    if (g_oledInitOk && (now - g_lastOledFrameMs >= 100)) {
-        g_lastOledFrameMs = now;
-        renderOledSanityFrame(now);
+    // Advance 30 FPS Dino simulation while on the Dino screen
+    if (g_display.screenMode() == pulse_ui::ScreenMode::DINO) {
+        if ((now - g_lastDinoStepMs) >= pulse_cfg::GAME_FRAME_MS) {
+            const float dtSec = static_cast<float>(now - g_lastDinoStepMs) / 1000.0f;
+            g_lastDinoStepMs = now;
+            const auto ev = g_dino.update(now, dtSec > 0.10f ? 0.10f : dtSec);
+            if (ev.jumped) {
+                g_haptics.play(pulse_haptics::Pattern::TAP_LIGHT, now);
+            }
+            if (ev.milestone) {
+                g_haptics.play(pulse_haptics::Pattern::MILESTONE, now);
+            }
+            if (ev.crashed) {
+                g_pageEnteredMs = now;  // Start 10 s Game Over auto-return timer
+                g_haptics.play(pulse_haptics::Pattern::GAME_OVER, now);
+                Serial.printf("[DINO] Crash! score=%lu | HI=%lu%s\n",
+                              static_cast<unsigned long>(g_dino.score()),
+                              static_cast<unsigned long>(g_dino.highScore()),
+                              ev.newHighScore ? " (NEW BEST SAVED!)" : "");
+            }
+        }
     }
+
+    // Drive Eyes mood & power stage cleanly
+    if (g_display.screenMode() == pulse_ui::ScreenMode::EYES) {
+        const auto stage = g_power.idleStage();
+        if (stage == pulse_power::IdleStage::DEEP_SLEEP_READY) {
+            Serial.println("[PWR] Idle timeout -> entering GPIO3 deep sleep...");
+            Serial.flush();
+            g_haptics.stop();
+            g_display.displayOff();
+            g_ble.shutdown();
+            g_power.enterDeepSleep();
+        } else if (stage == pulse_power::IdleStage::OLED_OFF) {
+            g_display.displayOff();
+        } else {
+            g_display.wake(now);
+            g_display.setDim(stage == pulse_power::IdleStage::SLEEPY_DIM);
+
+            if (g_power.isLowBattery()) {
+                g_display.setMood(pulse_ui::Mood::LETHARGIC, now);
+            } else {
+                switch (stage) {
+                    case pulse_power::IdleStage::ACTIVE_HAPPY:
+                        g_display.setMood(pulse_ui::Mood::HAPPY, now);
+                        break;
+                    case pulse_power::IdleStage::CALM_IDLE:
+                        g_display.setMood(pulse_ui::Mood::IDLE, now);
+                        break;
+                    case pulse_power::IdleStage::LONELY_SAD:
+                        g_display.setMood(pulse_ui::Mood::SAD, now);
+                        break;
+                    case pulse_power::IdleStage::SLEEPY_DIM:
+                        g_display.setMood(pulse_ui::Mood::SLEEPY, now);
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+    }
+
+    g_haptics.update(now);
+    g_display.update(now, &g_dino);
 
     if (now - g_lastHeartbeatMs >= 5000) {
         g_lastHeartbeatMs = now;
-        Serial.printf("[HEARTBEAT] %s | up=%lus | ble=%s | oled=%s | rx=%lu | gpio3=%d | heap=%lu\n",
+        const auto wc = g_power.getClock();
+        Serial.printf("[HB] %s | %02u:%02u:%02u | page=%s | stage=%s | bat=%u%%(%umV%s) | ble=%s | btn=%d(#%lu) | hi=%lu\n",
                       BLE_DEVICE_NAME,
-                      static_cast<unsigned long>(now / 1000),
-                      g_bleConnected.load() ? "CONNECTED" : "ADVERTISING",
-                      g_oledInitOk ? "READY" : "NONE",
-                      static_cast<unsigned long>(g_rxWriteCount.load()),
+                      wc.hour24, wc.minute, wc.second,
+                      screenModeName(g_display.screenMode()),
+                      idleStageName(g_power.idleStage()),
+                      g_power.batteryPercent(),
+                      g_power.batteryMilliVolts(),
+                      g_power.isUsbPowered() ? ",USB" : "",
+                      g_ble.isConnected() ? "CONN" : "ADV",
                       digitalRead(pulse_cfg::PIN_BUTTON),
-                      static_cast<unsigned long>(ESP.getFreeHeap()));
+                      static_cast<unsigned long>(g_btnPressCount),
+                      static_cast<unsigned long>(g_dino.highScore()));
     }
 }
