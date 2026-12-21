@@ -13,15 +13,15 @@ Exact component list for building **1 keychain unit** or a **paired set of 2 uni
 | 3 | **LiPo Charger** | **TP4056 Type-C Module with DW01A Protection** (`17.0 × 28.0 mm`) | 1 | 2 | **Mandatory `R3` mod:** swapped `1.2 kΩ` -> `4.7 kΩ` through-hole (`~255 mA`, `~0.5C`) |
 | 4 | **LiPo Battery** | **`PowerMaster PM-6510` 3.7V 500 mAh Protected LiPo (`502535`)** (`5.0 × 25.0 × 35.0 mm`) | 1 | 2 | Physically test-fitted in printed `back_cover` beneath `>= 1.2 mm` `battery_divider` deck |
 | 5 | **Haptic Motor** | **10 × 3 mm 3V Coin ERM Vibration Motor** (`~60–85 mA`) | 1 | 2 | Switched low-side; never connect directly to GPIO |
-| 6 | **NPN Transistor** | **2N2222 / PN2222A** (`TO-92` or `SOT-23`) | 1 | 2 | Low-side motor switch |
+| 6 | **NPN Transistor** | **2N2222 / PN2222A / MPS 2222** (`TO-92` or `SOT-23`) | 1 | 2 | Low-side motor switch (`MPS 2222` `E–B–C` verified on Unit A) |
 | 7 | **Base Resistor** | **1 kΩ** (`1/4 W` axial or `0603`/`0805` SMD) | 1 | 2 | Limits `GPIO4` base drive to `~2.6 mA` |
 | 8 | **Flyback Diode** | **1N5819 Schottky Diode** (`40V 1A`) | 1 | 2 | Reverse-biased across motor leads |
 | 9 | **`R_PROG` Resistor** | **4.7 kΩ** (`1/4 W` through-hole axial — installed) or `3.9 kΩ` (`0603` SMD / axial) | 1 | 2 | Replaces stock `1.2 kΩ` `R3` on TP4056 (caps CC current at `~255 mA`) |
-| 10 | **Push Button** | **`6 × 6 mm` Tactile Momentary Switch** (4-pin) | 1 | 2 | Wired to `GPIO3` and `GND` |
-| 11 | **Power Switch** | **`SS12D00G3` Mini SPDT Slide Switch** (`8.5 × 3.5 mm`) | 1 | 2 | Inline between `TP4056 OUT+` and `ESP32-C3 5V/VIN` |
-| 12 | **Hookup Wire** | **`28–30 AWG` Stranded Silicone Wire** | ~0.5 m | ~1.0 m | Flexible routing inside `36.0 × 45.0 × 22.0 mm` shell |
-| 13 | **Optional Battery Sense** | **2 × 100 kΩ 1% Resistors** | 2 (opt) | 4 (opt) | Voltage divider to `GPIO0` (`ADC1`) for battery % telemetry |
-| 14 | **Enclosure & Hardware** | 3D-printed `36.0 × 45.0 × 22.0 mm` 5-part shell (`PLA+`/`PETG`), keyring split ring, Kapton tape | 1 set | 2 sets | `front_body`, `mid_tray`, `back_cover`, `battery_divider`, `button_cap` (`cad/keychain_enclosure.scad`) |
+| 10 | **Push Button** | **`6 × 6 mm` Tactile Momentary Switch** (4-pin, direct-fit stem) | 1 | 2 | Wired to `GPIO3` and `GND`; stem passes directly through `3.8 mm` wall bore (no printed plunger needed) |
+| 11 | **Power Switch** | **`MSK-12C02`-Class Miniature SPDT Slide Switch** (`7.0 × 3.0 × 3.6 mm`) | 1 | 2 | Inline between `TP4056 OUT+` and `ESP32-C3 5V/VIN`; parameterized in `keychain_enclosure.scad` (replaces larger `SS12D00G3` in v1.1 shell) |
+| 12 | **Hookup Wire** | **`24–30 AWG` Stranded Silicone Wire** | ~0.5 m | ~1.0 m | Flexible routing inside `40.0 × 50.0 × 25.5 mm` v1.1 shell |
+| 13 | **Battery Sense** | **2 × 100 kΩ 1% Resistors** *(optional `100 nF` cap)* | 2 | 4 | **Installed on Unit A:** 3-point divider (`switched 5V/VIN -> 100 kΩ -> GPIO0 -> 100 kΩ -> GND`) |
+| 14 | **Enclosure & Hardware** | 3D-printed `40.0 × 50.0 × 25.5 mm` v1.1 4-part drop-in shell (`PLA+`/`PETG`), keyring split ring, Kapton tape | 1 set | 2 sets | `front_body`, `mid_tray`, `back_cover`, `battery_divider` (`cad/keychain_enclosure.scad`, dual-case `166 × 122 mm` plate) |
 
 ---
 

@@ -3,7 +3,7 @@
 Pocket-sized, rechargeable **OLED & haptic keychains** built on the **ESP32-C3** across a unified 3-phase product evolution:
 
 1. **v1.0 Standalone Pocket Gadget (Firmware Complete & Bench-Verified):** Single ESP32-C3 Super Mini unit with realistic 30 FPS animated OLED eyes (`HAPPY`, `IDLE`, `LOVE`, `CURIOUS`, `WINK`, `SAD`, `LETHARGIC`, `SLEEPY`, `EXCITED`, `ACK`), a commercial digital Clock + Battery `%` + BLE Status screen (`GPIO0` `2 × 100 kΩ` ADC divider), LEDC PWM haptics, ESP32-C3 `GPIO3` deep sleep, and a playable 30 FPS **Chrome Dino Runner** mini-game with persistent NVS high score (`Preferences.h`).
-2. **v1.5 Paired Long-Distance Keychain:** Inside a `36.0 × 45.0 × 22.0 mm` 5-part support-free 3D-printed shell (`front_body`, `mid_tray`, `back_cover`, `battery_divider`, `button_cap`), each keychain auto-connects over **Bluetooth Low Energy (BLE)** (`h2zero/NimBLE-Arduino`) to its **React Native / Expo** companion mobile app, which relays encrypted pings over cellular/Wi-Fi via **Supabase Realtime / Push** so pressing Unit A instantly vibrates and animates Unit B anywhere in the world.
+2. **v1.5 Paired Long-Distance Keychain:** Inside a **`40.0 × 50.0 × 25.5 mm`** v1.1 4-part support-free easy drop-in 3D-printed shell (`front_body`, `mid_tray`, `back_cover`, `battery_divider`; dual-case print plate, zero-desolder open U-notches), each keychain auto-connects over **Bluetooth Low Energy (BLE)** (`h2zero/NimBLE-Arduino`) to its **React Native / Expo** companion mobile app, which relays encrypted pings over cellular/Wi-Fi via **Supabase Realtime / Push** so pressing Unit A instantly vibrates and animates Unit B anywhere in the world.
 3. **v2.0 Commercial-Ready Hardware:** Custom 4-layer KiCad PCB (`ESP32-C3-MINI-1`, `MCP73831` or `BQ24074` safe charger, `AP2112K-3.3` LDO, `USBLC6-2SC6` ESD, `5.1 kΩ` CC1/CC2 resistors, `GPIO0` battery voltage divider) inside a slim ~15 mm v2 enclosure.
 
 ---
@@ -32,7 +32,7 @@ Pocket-sized, rechargeable **OLED & haptic keychains** built on the **ESP32-C3**
 | **Charger** | Type-C TP4056 Module | `17 × 28 mm`, **`R3` swapped to `4.7 kΩ` through-hole (`~255 mA`, `~0.5C`)** |
 | **Battery** | `PowerMaster PM-6510` 3.7V 500 mAh LiPo (`502535`) | `5.0 × 25.0 × 35.0 mm`, protected pouch cell (test-fitted in `back_cover`) |
 | **Haptics** | 10 × 3 mm 3V Coin ERM Motor | Switched via `2N2222A` / `MPS 2222` NPN + `1 kΩ` + `1N5819` |
-| **Controls** | `6 × 6 mm` Tactile + `SS12D00G3` | Momentary wake/UI/game button + SPDT power switch |
+| **Controls** | `6 × 6 mm` Tactile + `MSK-12C02`-class Mini Slide Switch | Direct-fit `3.8 mm` button stem (no printed plunger) + parameterized `7.0 × 3.0 × 3.6 mm` power slide switch |
 | **Battery Sense** | `2 × 100 kΩ` Resistors (`GPIO0`) | 3-point divider (`switched 5V/VIN` → `100 kΩ` → `GPIO0` → `100 kΩ` → `GND`) |
 
 > [!CAUTION]
@@ -104,7 +104,7 @@ pio run -d firmware -e unit_a -t upload
 
 ## Milestone Roadmap
 
-- **M1: Mechanical CAD & Enclosure Fabrication (`DONE`)** — Parametric `36.0 × 45.0 × 22.0 mm` 5-part OpenSCAD sandwich (`front_body`, `mid_tray`, `back_cover`, `battery_divider`, `button_cap`, `tol = 0.22`), `>= 1.2 mm` LiPo isolation deck, and support-free 3D prints.
+- **M1: Mechanical CAD & Enclosure Fabrication (`DONE — v1.1 Drop-In Redesign`)** — Upgraded from v1.0 (`36.0 × 45.0 × 22.0 mm`) to a roomier **`40.0 × 50.0 × 25.5 mm`** 4-part support-free drop-in shell (`front_body`, `mid_tray`, `back_cover`, `battery_divider`, `unit_count = 2` dual-case plate) with zero-desolder open U-notches, `2.5–3.0 mm` solid rear stoppers, and `45°` slide-switch thumb scallop (PR #27).
 - **M2: Hardware Prep, Power Safety & Wiring (`IN PROGRESS — Unit A Wired`)** — TP4056 `R3` swap (`4.7 kΩ`, `~255 mA`), OLED + button + `GPIO0` battery divider + `MPS 2222` motor stage verified on bench (pending motor power-lead re-solder & final shell closure; see [`docs/assembly_guide.md`](docs/assembly_guide.md)).
 - **M3: ESP32-C3 Peripheral, Mini-Game & BLE Firmware (`DONE — Verified on Unit A`)** — Full commercial 3-page OLED UI, non-blocking PWM haptics, 30 FPS Chrome Dino Runner + NVS high score, `GPIO0` battery ADC + lethargic low-battery eyes, `GPIO3` deep-sleep wake, and NimBLE auto-advertising GATT server (`unit_a` & `unit_b`).
 - **M4: Companion Mobile App & Cloud Relay** — React Native / Expo Dev Client (`react-native-ble-plx`), background auto-reconnect, Android foreground service, and Supabase Realtime / Push relay.

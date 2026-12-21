@@ -28,8 +28,10 @@
   - Serial CLI: `r` (status), `T HH:MM[:SS]` / `E <epoch>` (clock sync), `p1..p4` (simulate BLE ping), `b <0..100|off>` (simulate battery `%`), `g` (Dino), `m`/`v` (motor test), `0..9` (moods), `z` (deep sleep).
 
 ### Issues Found & Resolved During Unit A Bench Bring-Up
-1. **OLED dead + intermittent `boot:0x0 (USB_BOOT)`:** `OLED SDA` was accidentally soldered to strapping pin **`GPIO8`** (near `GPIO9` `BOOT`). Moving `SDA` to **`GPIO6`** (with `SCL` on **`GPIO7`**) immediately fixed both `USB_BOOT` and OLED boot-up on battery (`0x3C @ 400 kHz`).
-2. **Smoked `1N5819` flyback diode + dead `2N2222A`:** During initial motor testing, the `1N5819` smoked and the `2N2222A` failed partially shorted (`C–E = 14 Ω`; combined with `~26 Ω` motor coil = `40 Ω` across `3V3–GND`). Replaced the diode with a fresh `1N5819` (silver stripe → `+3.3 V`) and replaced the `2N2222A` with a drop-in **`MPS 2222`** (`E–B–C`). Both `5 s` buzz and `120 ms` button tap now pass cleanly.
+1. **OLED dead + intermittent `boot:0x0 (USB_BOOT)`:** `OLED SDA` was accidentally soldered to strapping pin **`GPIO8`** (near `GPIO9` `BOOT`). Moving `SDA` to **`GPIO6`** (with `SCL` on **`GPIO7`**, leaving `GPIO2/8/9` empty) immediately fixed both `USB_BOOT` and OLED boot-up on battery (`0x3C @ 400 kHz`).
+2. **Smoked `1N5819` flyback diode + dead `2N2222A`:** During initial motor testing (and a live continuity probe), the `1N5819` smoked and the `2N2222A` failed partially shorted (`C–E = 14 Ω`; combined with `~26 Ω` motor coil = `40 Ω` across `3V3–GND`). Replaced the diode with a fresh `1N5819` (silver stripe strictly on `+3.3 V`) and replaced the `2N2222A` with a drop-in **`MPS 2222`** (`E–B–C`). Both `5 s` continuous buzz and `120 ms` button tap passed cleanly without `3V3` brownout.
+3. **Broken coin motor `+` wire:** Snapped during post-test bench handling; needs quick re-soldering to `3V3` / `1N5819` cathode before final assembly.
+4. **v1.0 enclosure fit & wire-routing friction → v1.1 Drop-In Redesign (PR #27):** Physical dry-fit revealed that closed wire holes forced desoldering, tight wire space bowed `battery_divider`, and the TP4056/slide switch needed heavier rear backstops. Redesigned `cad/keychain_enclosure.scad` to v1.1 (`40.0 × 50.0 × 25.5 mm`, 4 parts, dual-case print plate, zero-desolder open U-notches, no printed `button_cap`, parameterized `MSK-12C02`-class slide switch).
 
 ### Immediate Next Steps
 1. **Re-solder the broken coin motor `+` power wire** (`ESP32-C3 3V3` → `Motor (+)` + `1N5819` silver stripe) and confirm crisp haptic feedback on page clicks, 2 s Dino launch, and Dino jumps.
@@ -64,20 +66,19 @@
 
 ---
 
-## 3. 5-Part Enclosure Assembly (`36.0 × 45.0 × 22.0 mm`)
+## 3. v1.1 4-Part Zero-Desolder Drop-In Enclosure Assembly (`40.0 × 50.0 × 25.5 mm`)
 
-Reference: [`cad/keychain_enclosure.scad`](../cad/keychain_enclosure.scad) (front-to-back sandwich order):
+Reference: [`cad/keychain_enclosure.scad`](../cad/keychain_enclosure.scad) (PR #27 — dual-case `166.0 × 122.0 mm` support-free print plate; designed so an **already-soldered harness drops straight in with zero resoldering**):
 
-1. **`front_body` + OLED:** Remove protective film, orient 4-pin pads toward the **top (keyring loop side)**, seat face-down in the `27.8 × 28.2 mm` pocket, secure edges with thin Kapton / double-sided tape (no pressure on flex ribbon).
-2. **`button_cap`:** Insert from the **inside** into the middle right-wall hole (`Y = 22.5 mm`); tape lightly from outside while fitting `mid_tray`.
-3. **`mid_tray` population:**
-   - Pass the 4 OLED wires up through the `9.6 × 2.5 mm` slot (`Y_local = 29.1..31.6 mm`).
-   - **TP4056 (Tier 1):** Kapton-tape **both** top and bottom (especially around `R3` leads); slide between left rails with USB-C facing bottom and rear pressed against the backstop wall (`Y_local = 28.0 mm`). Secure side edges with small dots of removable glue (hot glue / B-7000).
-   - **Coin motor (top-right ring, `10.3 mm` ID):** Press flat into ring; exit wires straight down through the notch.
-   - **Motor driver + `GPIO0` divider:** Wrap both in Kapton tape and tuck flat in the open right-side channel below the motor ring (`X_local ≈ 20..26 mm`).
-   - **`6 × 6 mm` tactile switch:** Seat in mid-right U-bracket (`Y_local = 20.25 mm`), plunger pointing right; glue rear body only.
-   - **`SS12D00G3` slide switch:** Seat in lower-right pocket (`Y_local = 8.75 mm`), slider pointing right; glue rear housing only.
-   - **ESP32-C3 (Tier 2 shelf):** Kapton-tape underside; lay flat on top of TP4056 rails against right lip and rear backstop. Keep solder joints ultra-flat and tuck excess wire flat along outer channels (never on top of the chip).
-4. **Drop `mid_tray` into `front_body`:** Route `B+`/`B-` wires out the top-left corner. Angle USB-C edge in first, align slide switch & button cap, verify smooth clicks and solid USB-C cable insertion against the backstop.
-5. **`battery_divider` (`1.2 mm` plate):** Feed `B+`/`B-` through the `5.0 × 3.2 mm` stadium slot at the **top-left (keyring side)** and press plate flush above the electronics bay. Confirm zero sharp pins poke above it.
-6. **`back_cover` + `502535` LiPo:** Use **thin double-sided tape** (not thick foam — only `0.6 mm` spare above the `5.0 mm` cell in `5.6 mm` cavity). Orient PCM/wire end toward the top-left slot, avoid creases/pinched wires, and snap shut around the top/bottom detents with **zero forcing or bulging**.
+1. **`front_body` + OLED:** Remove protective film, orient 4-pin pads toward the **top (keyring loop side)**, seat face-down in the `27.8 × 28.2 mm` pocket (active glass centered at `Y = 24.9 mm`), and hold edges lightly with thin Kapton / double-sided tape (no pressure on flex ribbon).
+2. **`mid_tray` drop-in population (`1.4 mm` rigid base):**
+   - **OLED harness (zero desoldering):** Slide the already-soldered 4-wire OLED ribbon sideways into the **open top-edge U-notch** (`10.3 mm` wide, `X_local = 11.5..21.8 mm`).
+   - **TP4056 (Tier 1):** Kapton-tape **both** top and bottom (especially around the flat bottom-left `4.7 kΩ` `R3` resistor); drop straight down into the `17.8 × 28.3 mm` bay (`2.0 mm` rails + `45°` `R3` inner relief), USB-C facing bottom and rear flush against the **`3.0 mm` solid rear backstop**. Route `B+`/`B-` and `OUT+`/`OUT-` cleanly through the dual `3.4 mm` open-top rear wire gates.
+   - **Coin motor (top-right ring, `10.4 mm` ID, `3.2 mm` tall):** Press flat into ring; exit wires straight down through the `5.0 mm` bottom notch.
+   - **Kapton-wrapped clusters (`MPS 2222` motor driver + `2 × 100 kΩ` battery divider):** Tuck flat into the generous **`11.5 × 14.2 × 11.7 mm` top-left bay** and open right-side gutter.
+   - **`6 × 6 mm` tactile switch (direct-fit stem — no printed plunger):** Drop into the mid-right easy-fit 3-sided cradle (`6.8 × 5.7 mm`, backed by **`2.5 mm` solid rear backstop**), exiting diagonal soldered wires through the `2.6 mm` open corner notches.
+   - **Miniature slide switch (`MSK-12C02` class, parameterized):** Drop into the lower-right easy-fit cradle (`7.6 × 3.5 mm`, backed by **`2.5 mm` solid rear backstop**), routing pins via the `1.6 mm` corner notches & `0.6 mm` floor groove.
+   - **ESP32-C3 Super Mini (Tier 2 shelf at `6.2 mm` above tray floor):** Kapton-tape underside; set flat on the elevated left/right rails and `1.8 × 11.0 mm` rear backstop shelf (`18.4 mm` lip cradle, `1.7 mm` headroom under `battery_divider`).
+3. **Drop `mid_tray` into `front_body`:** Route `B+`/`B-` leads up through the top-left bay. Angle USB-C edge in first, align the direct-fit button stem through the `3.8 mm` right-wall bore and the miniature slide-switch actuator through the `45°` thinned thumb scallop (`1.1 mm` wall). Verify crisp clicks and solid USB-C cable insertion against the `3.0 mm` backstop.
+4. **`battery_divider` (`1.2 mm` plate, zero desoldering):** Slide the already-soldered LiPo `B+`/`B-` leads sideways into the **`6.0 × 7.0 mm` open top-left corner U-notch** and seat the plate flush above the electronics bay. Confirm zero sharp pins poke above it.
+5. **`back_cover` + `502535` LiPo (`26.8 × 38.5 × 5.6 mm` pocket):** Use **thin double-sided tape** (not thick foam), orient PCM/wire end toward the top-left corner U-notch, avoid creases/pinched wires, and click the easy-snap lid (`lip_tol = 0.25 mm`) shut with **zero forcing or bulging**.
